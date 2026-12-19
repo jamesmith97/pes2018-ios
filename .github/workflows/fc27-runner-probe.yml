@@ -1,0 +1,42 @@
+# Feasibility probe for building EA FC 27 (NX2Apple-FC27) on GitHub macOS runners.
+# Uses no game files: only checks disk space, RAM, Xcode/Metal toolchain and whether a Metal GPU is visible.
+name: FC27 runner probe
+on:
+  push:
+    branches: [claude/project-thread-hjhp8n]
+    paths: ['.github/workflows/fc27-runner-probe.yml']
+  workflow_dispatch:
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Machine
+        run: |
+          sw_vers; uname -m; sysctl -n hw.memsize hw.ncpu machdep.cpu.brand_string
+          df -h /; df -h "$RUNNER_TEMP" || true
+      - name: Free extra disk (delete preinstalled simulators/SDKs not needed)
+        run: |
+          sudo rm -rf /Users/runner/Library/Android /usr/local/share/dotnet/sdk-old ~/.ghcup 2>/dev/null || true
+          xcrun simctl delete all 2>/dev/null || true
+          sudo rm -rf ~/Library/Developer/CoreSimulator/Caches 2>/dev/null || true
+          df -h /
+      - name: Toolchain
+        run: |
+          xcode-select -p; xcodebuild -version
+          xcrun -sdk iphoneos metal --version || echo "NO iOS metal compiler"
+          xcrun -sdk macosx metal --version || echo "NO macOS metal compiler"
+          python3 --version; dotnet --list-sdks || echo "no dotnet"
+          brew --version | head -1
+      - name: Metal device
+        run: |
+          cat > m.swift <<'S'
+          import Metal
+          let ds = MTLCopyAllDevices()
+          print("Metal devices:", ds.count)
+          for d in ds { print(d.name, "unified:", d.hasUnifiedMemory, "maxWS:", d.recommendedMaxWorkingSetSize, "apple7:", d.supportsFamily(.apple7)) }
+          S
+          swift m.swift || echo "swift metal probe failed"
