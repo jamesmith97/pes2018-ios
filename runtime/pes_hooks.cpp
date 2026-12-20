@@ -345,6 +345,23 @@ GUEST_HOOK(82F5F020)
     }
 }
 
+// sub_82DEAA58 (TaskCheckEula): true when the EULA version the save agreed to
+// differs from the server's, which sends the login to TaskGetEula. That task
+// fetches the agreement text from a URL the URL list must name (type looked up
+// by a name we can't serve), fails at OnlineLoginTaskGetEula.cpp:120 and ends the
+// login with "ไม่สามารถส่งหรือรับข้อมูลได้". The stand-in server has no EULA to
+// show, so in probe mode answer "already agreed" and go on to TaskConnectAccount.
+GUEST_HOOK(82DEAA58)
+{
+    if (kernel::OnlineProbe())
+    {
+        kernel::ProbeLog("login: EULA check answered 'already agreed'");
+        ctx.r3.u64 = 0;
+        return;
+    }
+    GUEST_ORIG(82DEAA58)(ctx, base);
+}
+
 #define PES18_LOGIN_TASK(addr, name) GUEST_HOOK(addr) { LoginTask(name); GUEST_ORIG(addr)(ctx, base); }
 PES18_LOGIN_TASK(82DEC540, "ConnectGate")
 PES18_LOGIN_TASK(82DEBF10, "GetCommonInformation")
