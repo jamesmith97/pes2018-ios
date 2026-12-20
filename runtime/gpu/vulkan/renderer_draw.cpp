@@ -464,7 +464,7 @@ namespace vk::renderer::detail
             kNdc = 1, kPipeline = 2, kViewport = 4, kScissor = 8, kDepthBias = 16,
             kStencil = 32, kConstants = 64, kTextures = 128, kAlphaTest = 256,
             kIndexBuffer = 512, kIndexed = 1024, kFaces = 2048, kDepthTests = 4096,
-            kScaled = 8192,
+            kScaled = 8192, kBlendConstants = 16384,
         };
         uint32_t set = 0;
         VkPipelineLayout layout = VK_NULL_HANDLE;
@@ -473,6 +473,7 @@ namespace vk::renderer::detail
         VkRect2D scissor{};
         float ndc[4]{};
         float depthBias[2]{};
+        float blendConstants[4]{};
         uint32_t stencil[2]{};
         uint32_t push[4]{};
         uint32_t scaled = 0;
@@ -507,6 +508,9 @@ namespace vk::renderer::detail
             if (set & kViewport) vkCmdSetViewport(command, 0, 1, &viewport);
             if (set & kScissor) vkCmdSetScissor(command, 0, 1, &scissor);
             if (set & kDepthBias) vkCmdSetDepthBias(command, depthBias[0], 0.0f, depthBias[1]);
+            // After every pipeline bind too: a pipeline with the constants built in
+            // (a resolve or clear) leaves the dynamic value undefined.
+            if (set & (kBlendConstants | kPipeline)) vkCmdSetBlendConstants(command, blendConstants);
             if (set & kFaces)
             {
                 if (dispatch.setCullMode) dispatch.setCullMode(command, cullMode);
@@ -1478,6 +1482,22 @@ void vk::renderer::Draw(const gpu::RegisterFile& r, const DrawCall& call)
             std::memcpy(op.depthBias, bias, sizeof bias);
             std::memcpy(bound.depthBias, bias, sizeof bias);
             bound.depthBiasValid = true;
+        }
+    }
+
+    // The constant blend colour (RB_BLEND_RED..ALPHA): dynamic state, so a blend
+    // with CONSTANT_COLOR/ALPHA factors uses the title's colour rather than the
+    // pipeline's default of zero, which painted such overlays black (the
+    // formation screen's position highlight).
+    {
+        float constants[4];
+        for (int i = 0; i < 4; i++) constants[i] = std::bit_cast<float>(r[gpu::RB_BLEND_RED + i]);
+        std::memcpy(op.blendConstants, constants, sizeof constants);
+        if (!bound.blendConstantsValid || std::memcmp(bound.blendConstants, constants, sizeof constants))
+        {
+            op.set |= DrawOp::kBlendConstants;
+            std::memcpy(bound.blendConstants, constants, sizeof constants);
+            bound.blendConstantsValid = true;
         }
     }
 

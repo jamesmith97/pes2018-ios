@@ -450,6 +450,8 @@ namespace vk::renderer::detail
             bool viewportValid = false, scissorValid = false;
             float depthBias[2]{};   // constant, slope
             bool depthBiasValid = false;
+            float blendConstants[4]{};   // RB_BLEND_RED..ALPHA
+            bool blendConstantsValid = false;
             uint32_t stencil[2]{};  // RB_STENCILREFMASK for front and back faces
             bool stencilValid = false;
             uint32_t modeCntl = 0;       // PA_SU_SC_MODE_CNTL: culling and winding

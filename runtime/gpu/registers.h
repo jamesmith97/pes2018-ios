@@ -55,6 +55,7 @@ namespace gpu
         RB_SAMPLE_COUNT_ADDR    = 0x2325,
         VGT_DRAW_INITIATOR      = 0x21FC,
         RB_DEPTHCONTROL         = 0x2200,
+        RB_BLEND_RED            = 0x2105,   // then GREEN, BLUE, ALPHA: the constant blend colour
         RB_BLENDCONTROL0        = 0x2201,
         RB_STENCILREFMASK_BF    = 0x210C,   // the back faces', when they have their own
         RB_STENCILREFMASK       = 0x210D,
