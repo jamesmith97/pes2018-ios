@@ -372,6 +372,16 @@ namespace
             p.Str("eula_myclub_version"); p.Str("1");
             p.Str("livedata_version"); p.Str(text("livedata_version", "0"));
         }
+        else if (msgid == "CMD_GET_GLOBALINFOTITLELIST")
+        {
+            // The top menu's news: none. (The count's key is spelt with three n's.)
+            p.Map(5);
+            p.Str("msgid"); p.Str(msgid);
+            p.Str("rqid"); p.Int(rqid);
+            p.Str("result"); p.Str("NOERR");
+            p.Str("announce_info_list"); p.Arr(0);
+            p.Str("annnounce_info_list_num"); p.Int(0);
+        }
         else if (msgid == "CMD_GET_SVRTIME")
         {
             // date: an unsigned integer, taken as seconds since 1970.
