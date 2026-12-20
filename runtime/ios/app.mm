@@ -2443,7 +2443,7 @@ static void PESStyleClose(UIButton* b)
 // --- Launcher background music ----------------------------------------------
 // The first song in Documents/Music (PES2017/Music in Files: mp3, m4a, aac,
 // wav), looped quietly while the launcher is up; it fades out when the game
-// starts. Nothing is bundled: the player brings the song. Setting launcher_music.
+// starts. Without one, the song the build ships (launcher-music.mp3). Setting launcher_music.
 - (NSURL*)launcherSongURL
 {
     NSURL* docs = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
@@ -2464,7 +2464,9 @@ static void PESStyleClose(UIButton* b)
         NSString* ext = url.pathExtension.lowercaseString;
         if ([@[@"mp3", @"m4a", @"aac", @"wav", @"caf", @"aiff"] containsObject:ext]) return url;
     }
-    return nil;
+    // No song of the player's own: the one the build ships (CI copies it in from
+    // the private build repo; a build without it plays nothing).
+    return [NSBundle.mainBundle URLForResource:@"launcher-music" withExtension:@"mp3"];
 }
 
 - (void)startLauncherMusic

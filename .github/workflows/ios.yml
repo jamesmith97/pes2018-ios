@@ -423,6 +423,9 @@ jobs:
           rm -f "../$name"
 
       - name: Package the IPA
+        env:
+          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          RELEASE_REPO: ${{ secrets.RELEASE_REPO }}
         run: |
           app=build-ios/PES2018.app
           ls -la "$app"
@@ -431,6 +434,19 @@ jobs:
           cp -R "$MOLTENVK_FRAMEWORK" "$app/Frameworks/"
           cp cmake/ios/icon/*.png "$app/"
           cp runtime/ios/pes2018-launcher.jpg "$app/"
+          # The launcher's background song lives in the private build repo, not
+          # in this public one. A build without access to it ships no song.
+          if [ -n "$RELEASE_TOKEN" ] && [ -n "$RELEASE_REPO" ]; then
+            if curl -fsSL --retry 4 --retry-all-errors -H "Authorization: Bearer $RELEASE_TOKEN" \
+                 -H "Accept: application/vnd.github.raw" \
+                 "https://api.github.com/repos/$RELEASE_REPO/contents/launcher/launcher-music.mp3?ref=claude/project-thread-ep3gvj" \
+                 -o "$app/launcher-music.mp3"; then
+              echo "Launcher music: $(stat -f %z "$app/launcher-music.mp3") bytes"
+            else
+              rm -f "$app/launcher-music.mp3"
+              echo "::warning::Launcher music not fetched; the IPA ships without it"
+            fi
+          fi
 
           xcrun actool cmake/ios/Assets.xcassets \
             --compile "$app" \
