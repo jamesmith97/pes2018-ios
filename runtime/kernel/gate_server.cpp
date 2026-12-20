@@ -321,8 +321,10 @@ namespace
         Pack p;
         if (msgid == "CMD_GET_SVRLIST")
         {
-            // Every kind of server the title might look for, all of them here.
-            static const char* kTypes[] = { "GATE", "ACCOUNT", "MENU", "LOBBY", "MATCH", "GAME", "WEB" };
+            // The server types the title knows (its svrtype names: GATE, ACCOUNT,
+            // MENU, VDPCHAT), all of them here. A name it does not know may fail
+            // its lookup and end the session.
+            static const char* kTypes[] = { "GATE", "ACCOUNT", "MENU", "VDPCHAT" };
             const size_t n = sizeof kTypes / sizeof kTypes[0];
             p.Map(5);
             p.Str("msgid"); p.Str(msgid);
