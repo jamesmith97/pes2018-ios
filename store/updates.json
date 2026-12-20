@@ -1,8 +1,8 @@
 {
-  "latest_build": 73,
+  "latest_build": 82,
   "version": "1.0.0",
-  "notes": "• แก้บัคย้ายนักเตะ (ลากนักเตะในหน้าแผนแล้วหน่วง)\n• แก้โหลดแพทช์ค้างที่หน้า \"เริ่มดาวน์โหลด…\" นานเกินไป",
-  "url": "https://gofile.io/d/LnF1nDC6",
+  "notes": "• เพิ่มเพลงพื้นหลังหน้าเมนู\n• สายฟ้าชาร์จแบตอยู่กลางรูปแบตใน HUD\n• แก้กรอบไฮไลต์สีดำในหน้าแผนการเล่น",
+  "url": "https://gofile.io/d/mVVoWvxL",
   "stats_url": "https://pes18-stats.nanthawatcharoenpon-nc.workers.dev",
   "contact_url": "https://www.facebook.com/share/1QceqqpiMt/",
   "donate_qr_url": "https://github.com/jamesmith97/pes2018-ios/releases/download/Patch-thai/donate-qr.jpg"
