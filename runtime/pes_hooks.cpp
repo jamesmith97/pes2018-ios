@@ -259,6 +259,120 @@ GUEST_HOOK(839DB9C8)
     }
 }
 
+// The online login is a chain of tasks (OnlineLogin/OnlineLoginTask*.cpp,
+// table at 8214E470: id, factory, name). When one fails it reports its source
+// file and line through sub_82EFC9B0 (r4 message, r5 file, r6 line; both
+// strings are MSVC std::string) and sets an error code with sub_82DE5008
+// (r3 task, r4 code). With "ทดสอบออนไลน์" on, log all three so the log says
+// which task stops the flow after the GATE server.
+namespace
+{
+    std::string GuestString(uint32_t at)
+    {
+        if (!at) return {};
+        const uint32_t size = *GuestPtr<be32>(at + 0x10), cap = *GuestPtr<be32>(at + 0x14);
+        const uint32_t data = cap >= 16 ? uint32_t(*GuestPtr<be32>(at)) : at;
+        if (!data || size > 512) return {};
+        return std::string(GuestPtr<const char>(data), size);
+    }
+
+    void LoginTask(const char* name)
+    {
+        if (!kernel::OnlineProbe()) return;
+        char line[120];
+        std::snprintf(line, sizeof line, "login: task %s", name);
+        kernel::ProbeLog(line);
+    }
+}
+
+GUEST_HOOK(82EFC9B0)
+{
+    if (kernel::OnlineProbe())
+    {
+        std::string file = GuestString(ctx.r5.u32);
+        const size_t slash = file.find_last_of("\\/");
+        if (slash != std::string::npos) file = file.substr(slash + 1);
+        char line[400];
+        std::snprintf(line, sizeof line, "login: report %s:%u '%s'", file.c_str(), ctx.r6.u32,
+                      GuestString(ctx.r4.u32).c_str());
+        kernel::ProbeLog(line);
+    }
+    GUEST_ORIG(82EFC9B0)(ctx, base);
+}
+
+GUEST_HOOK(82DE5008)
+{
+    if (kernel::OnlineProbe())
+    {
+        char line[120];
+        std::snprintf(line, sizeof line, "login: task %08X failed with code %d", ctx.r3.u32, ctx.r4.s32);
+        kernel::ProbeLog(line);
+    }
+    GUEST_ORIG(82DE5008)(ctx, base);
+}
+
+// sub_82F3B180: find the index-th server of a type (r4 name, r5 index) in the
+// SVRLIST answer; returns its address string or 0.
+GUEST_HOOK(82F3B180)
+{
+    const std::string type = kernel::OnlineProbe() ? std::string(GuestPtr<const char>(ctx.r4.u32)) : std::string();
+    const uint32_t index = ctx.r5.u32;
+    GUEST_ORIG(82F3B180)(ctx, base);
+    if (kernel::OnlineProbe())
+    {
+        char line[160];
+        std::snprintf(line, sizeof line, "login: server %s #%u -> %s", type.c_str(), index,
+                      ctx.r3.u32 ? GuestPtr<const char>(ctx.r3.u32) : "(none)");
+        kernel::ProbeLog(line);
+    }
+}
+
+// sub_82F5F020 steps the server-move machine (state at +0x48, server type
+// +0x60, index +0x64); log each change of state.
+GUEST_HOOK(82F5F020)
+{
+    const uint32_t self = ctx.r3.u32;
+    const uint32_t before = *GuestPtr<be32>(self + 0x48);
+    GUEST_ORIG(82F5F020)(ctx, base);
+    const uint32_t after = *GuestPtr<be32>(self + 0x48);
+    if (before != after && kernel::OnlineProbe())
+    {
+        char line[160];
+        std::snprintf(line, sizeof line, "login: connection state %u -> %u (server type %u #%u, failed %u)",
+                      before, after, uint32_t(*GuestPtr<be32>(self + 0x60)), uint32_t(*GuestPtr<be32>(self + 0x64)),
+                      unsigned(*GuestPtr<uint8_t>(self + 0x50)));
+        kernel::ProbeLog(line);
+    }
+}
+
+#define PES18_LOGIN_TASK(addr, name) GUEST_HOOK(addr) { LoginTask(name); GUEST_ORIG(addr)(ctx, base); }
+PES18_LOGIN_TASK(82DEC540, "ConnectGate")
+PES18_LOGIN_TASK(82DEBF10, "GetCommonInformation")
+PES18_LOGIN_TASK(82DEBA50, "GetGlobalInformationList")
+PES18_LOGIN_TASK(82DEACD8, "GetGlobalInformationBodyText")
+PES18_LOGIN_TASK(82DEABD8, "CheckEula")
+PES18_LOGIN_TASK(82DE6AB8, "ApplyLiveUpdate")
+PES18_LOGIN_TASK(82DE4CD8, "WarningManner")
+PES18_LOGIN_TASK(82DE49A0, "WarningNat")
+PES18_LOGIN_TASK(82DE43C8, "QualityTest")
+PES18_LOGIN_TASK(82DE3F88, "GetPrivateInformationList")
+PES18_LOGIN_TASK(82DE3C20, "GetPrivateInformationBodyText")
+PES18_LOGIN_TASK(82DE2C58, "SaveSystemData")
+PES18_LOGIN_TASK(82DE1DC8, "Error")
+PES18_LOGIN_TASK(82DE15D8, "FinishLoginSucceeded")
+PES18_LOGIN_TASK(82DE15F0, "FinishLoginFailed")
+PES18_LOGIN_TASK(82DEB618, "MenuInformationList")
+PES18_LOGIN_TASK(82DE39C0, "GlobalInfoNotice")
+PES18_LOGIN_TASK(82DEA560, "GetEura")
+PES18_LOGIN_TASK(82DEA260, "MenuAgreement")
+PES18_LOGIN_TASK(82DE8C98, "ConnectAccount")
+PES18_LOGIN_TASK(82DE83D0, "ConnectAccount2")
+PES18_LOGIN_TASK(82DE72C8, "ConnectMenu")
+PES18_LOGIN_TASK(82DE5218, "ConnectMenu2")
+PES18_LOGIN_TASK(82DE3A68, "PrivateInfoNotice")
+PES18_LOGIN_TASK(82DE2790, "End")
+#undef PES18_LOGIN_TASK
+
 // The handler table at 83D5DE00 (UI messages) points into the middle of
 // sub_83353288 at 83353368, which the function bounds left without a function
 // of its own, so the call was skipped with r3 still holding the message
