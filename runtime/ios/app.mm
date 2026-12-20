@@ -976,7 +976,8 @@ static void PESStyleClose(UIButton* b)
 @property(nonatomic, strong) UIView *batteryBody;   // outline of the battery
 @property(nonatomic, strong) UIView *batteryNub;    // the little tip
 @property(nonatomic, strong) UIView *batteryFill;   // how full, by width
-@property(nonatomic, strong) UILabel *batteryLabel; // "แบต 85%" (⚡ while charging)
+@property(nonatomic, strong) UIImageView *batteryBolt; // ⚡ in the middle of the battery while charging
+@property(nonatomic, strong) UILabel *batteryLabel; // "แบต 85%"
 @property(nonatomic, strong) UILabel *clockLabel;   // "เวลา 23:48", right of the battery
 - (void)updateFPS:(double)fps thermalState:(NSProcessInfoThermalState)state;
 - (void)applySettings;
@@ -1033,6 +1034,15 @@ static void PESStyleClose(UIButton* b)
     self.batteryFill = [UIView new];
     self.batteryFill.layer.cornerRadius = 1.0;
     [self.batteryBody addSubview:self.batteryFill];
+    self.batteryBolt = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"bolt.fill"]];
+    self.batteryBolt.tintColor = UIColor.whiteColor;
+    self.batteryBolt.contentMode = UIViewContentModeScaleAspectFit;
+    self.batteryBolt.layer.shadowColor = UIColor.blackColor.CGColor;
+    self.batteryBolt.layer.shadowOpacity = 0.9;
+    self.batteryBolt.layer.shadowRadius = 1.0;
+    self.batteryBolt.layer.shadowOffset = CGSizeZero;
+    self.batteryBolt.hidden = YES;
+    [self.batteryBody addSubview:self.batteryBolt];
     self.batteryNub = [UIView new];
     self.batteryNub.backgroundColor = [UIColor colorWithWhite:1 alpha:0.85];
     self.batteryNub.layer.cornerRadius = 0.5;
@@ -1106,6 +1116,11 @@ static void PESStyleClose(UIButton* b)
     const CGFloat frac = level < 0 ? 0.0 : MIN(1.0f, MAX(0.0f, level));
     self.batteryFill.frame = CGRectMake(inner.origin.x, inner.origin.y,
                                         inner.size.width * frac, inner.size.height);
+    // The bolt sits in the middle of the battery, a little taller than the body.
+    const CGRect body = self.batteryBody.bounds;
+    const CGFloat boltH = body.size.height * 1.1;
+    self.batteryBolt.frame = CGRectMake(CGRectGetMidX(body) - boltH * 0.35, CGRectGetMidY(body) - boltH * 0.5,
+                                        boltH * 0.7, boltH);
 }
 - (void)updateFPS:(double)fps thermalState:(NSProcessInfoThermalState)state {
     const double safeFPS = std::isfinite(fps) && fps > 0.0 ? fps : 0.0;
@@ -1156,8 +1171,8 @@ static void PESStyleClose(UIButton* b)
     self.thermalLabel.textColor = thermalColor;
 
     // Battery: colour the fill by how much is left (green > 20%, amber ≤ 20%,
-    // red ≤ 10%; green while charging), and show the percentage with a ⚡ when
-    // plugged in.
+    // red ≤ 10%; green while charging), show the percentage, and a ⚡ in the
+    // middle of the battery while plugged in.
     UIDevice *dev = UIDevice.currentDevice;
     const float level = dev.batteryLevel;          // 0..1, -1 when unknown
     const UIDeviceBatteryState bState = dev.batteryState;
@@ -1165,11 +1180,11 @@ static void PESStyleClose(UIButton* b)
     if (level < 0.0f) {
         self.batteryLabel.text = @"แบต —";
         self.batteryFill.backgroundColor = [UIColor colorWithWhite:1 alpha:0.5];
+        self.batteryBolt.hidden = YES;
     } else {
+        self.batteryBolt.hidden = !charging;
         const int pct = (int)std::lround(level * 100.0);
-        self.batteryLabel.text = charging
-            ? [NSString stringWithFormat:@"แบต %d%% ⚡", pct]
-            : [NSString stringWithFormat:@"แบต %d%%", pct];
+        self.batteryLabel.text = [NSString stringWithFormat:@"แบต %d%%", pct];
         UIColor *fillColor = UIColor.systemGreenColor;
         if (!charging && level <= 0.10f)      fillColor = UIColor.systemRedColor;
         else if (!charging && level <= 0.20f) fillColor = UIColor.systemYellowColor;
