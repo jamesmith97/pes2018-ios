@@ -776,7 +776,7 @@ namespace
     NSNumber* mid = @([m[@"id"] longLongValue]);
     NSMutableDictionary* mine = [_mine mutableCopy] ?: [NSMutableDictionary dictionary];
     NSMutableDictionary* all = [_reactions mutableCopy] ?: [NSMutableDictionary dictionary];
-    NSMutableDictionary* counts = [all[mid] mutableCopy] ?: [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSString*, NSNumber*>* counts = [all[mid] mutableCopy] ?: [NSMutableDictionary dictionary];
     NSString* had = mine[mid];
     if (had) counts[had] = @(MAX(0L, counts[had].longValue - 1));
     if ([had isEqualToString:emoji]) [mine removeObjectForKey:mid];
