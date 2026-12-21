@@ -124,6 +124,10 @@ NSString* PESTr(NSString* thai)
         @"เข้าใจแล้ว": @"Got it",
         @"🔓 เพิ่มแรมแล้ว · %u MB": @"🔓 RAM increased · %u MB",
         @"⚠ ยังไม่ได้เพิ่มแรม": @"⚠ RAM not increased",
+        @"เครื่องนี้แอพใช้แรมได้ %u MB": @"This phone lets the app use %u MB of RAM",
+        @"📢 ประกาศ": @"📢 Announcement",
+        @"ไม่ต้องแสดงอีก": @"Don't show again",
+        @"รับทราบ": @"Got it",
         @"ไม่ต้องเตือนอีก": @"Don't remind me",
         @"แอพได้ใช้แรมแค่ %u จาก %u MB จึงอาจเด้งระหว่างเตะหรือตอนแก้ไขนักเตะ\n\nแก้ได้โดยเซ็นแอพใหม่แบบเปิดตัวเลือกเพิ่มหน่วยความจำ (increased memory limit) เช่น AltStore Classic 2.2+ หรือ ESign แล้วป้ายมุมจอจะขึ้นว่า \"เพิ่มแรมแล้ว\"\n\nระหว่างนี้แอพจะใช้ภาพแบบเบาที่สุดให้อัตโนมัติ เพื่อลดการเด้ง":
             @"The app may use only %u of %u MB of RAM, so it can close during a match or while editing players.\n\nRe-sign the app with the increased memory limit option (for example AltStore Classic 2.2+ or ESign); the corner badge will then say \"RAM increased\".\n\nUntil then the app uses the lightest picture settings to avoid crashes.",

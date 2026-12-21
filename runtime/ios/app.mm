@@ -4912,6 +4912,17 @@ static NSString* PESSizeText(unsigned long long n)
 - (UIRectEdge)preferredScreenEdgesDeferringSystemGestures { return UIRectEdgeAll; }
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskLandscape; }
 
+// Runs the block after a delay once nothing is presented over the launcher, looking
+// again every 2 seconds; dropped when the game starts.
+- (void)whenLauncherIsFree:(double)delay tries:(int)tries run:(void (^)(void))block
+{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, int64_t(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (g_started.load()) return;
+        if (!self.presentedViewController && !self->_updateChecking) { block(); return; }
+        if (tries > 0) [self whenLauncherIsFree:2 tries:tries - 1 run:block];
+    });
+}
+
 - (void)viewDidAppear:(BOOL)animated
 {
     [super viewDidAppear:animated];
@@ -4927,13 +4938,11 @@ static NSString* PESSizeText(unsigned long long n)
     if (@available(iOS 15.0, *)) _tick.preferredFrameRateRange = CAFrameRateRangeMake(60, 60, 60);
     [_tick addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     [self startLauncherMusic];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, int64_t(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (!self.presentedViewController && !g_started.load())
-            PESReportsOfferCrash(self, [NSUserDefaults.standardUserDefaults stringForKey:@"stats_url"]);
-    });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, int64_t(4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        [self warnIfMemoryLocked];
-    });
+    // Each waits its turn behind the announcement and the update notice.
+    [self whenLauncherIsFree:1.5 tries:90 run:^{
+        PESReportsOfferCrash(self, [NSUserDefaults.standardUserDefaults stringForKey:@"stats_url"]);
+    }];
+    [self whenLauncherIsFree:4 tries:90 run:^{ [self warnIfMemoryLocked]; }];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(launcherMusicSettingChanged)
                                                name:NSUserDefaultsDidChangeNotification object:nil];
     [self startWhenFilesAreThere];
@@ -5388,6 +5397,7 @@ static NSString* PESSizeText(unsigned long long n)
             // Parse off the network thread, then act on the main thread.
             NSInteger latest = 0;
             NSString* ver = @"", *notes = @"", *url = @"";
+            NSDictionary* announcement = nil;
             BOOL ok = NO;
             if (data && !error) {
                 id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
@@ -5397,6 +5407,7 @@ static NSString* PESSizeText(unsigned long long n)
                     ver = [m[@"version"] isKindOfClass:NSString.class] ? m[@"version"] : @"";
                     notes = [m[@"notes"] isKindOfClass:NSString.class] ? m[@"notes"] : @"";
                     url = [m[@"url"] isKindOfClass:NSString.class] ? m[@"url"] : @"";
+                    announcement = [m[@"announcement"] isKindOfClass:NSDictionary.class] ? m[@"announcement"] : nil;
                     ok = (latest > 0);
                 }
             }
@@ -5409,19 +5420,58 @@ static NSString* PESSizeText(unsigned long long n)
                     if (manual) [s showUpdateResultMessage:PESTr(@"ตรวจสอบอัพเดทไม่สำเร็จ ตรวจสอบอินเทอร์เน็ตแล้วลองใหม่")];
                     return;
                 }
-                const NSInteger current = [[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"] integerValue];
-                if (latest <= current) {
-                    if (manual) [s showUpdateResultMessage:PESTr(@"คุณใช้เวอร์ชันล่าสุดแล้ว ✓")];
-                    return;
-                }
-                if (!manual) {
-                    NSString* skip = [NSUserDefaults.standardUserDefaults stringForKey:@"update_skip_build"];
-                    if (skip && skip.integerValue == latest) return;  // honoured only for the silent launch check
-                }
-                [s showUpdateAlertForBuild:latest version:ver notes:notes url:url];
+                void (^tellUpdate)(void) = ^{
+                    PESViewController* v = weakSelf;
+                    if (!v) return;
+                    const NSInteger current = [[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"] integerValue];
+                    if (latest <= current) {
+                        if (manual) [v showUpdateResultMessage:PESTr(@"คุณใช้เวอร์ชันล่าสุดแล้ว ✓")];
+                        return;
+                    }
+                    if (!manual) {
+                        NSString* skip = [NSUserDefaults.standardUserDefaults stringForKey:@"update_skip_build"];
+                        if (skip && skip.integerValue == latest) return;  // honoured only for the silent launch check
+                    }
+                    [v showUpdateAlertForBuild:latest version:ver notes:notes url:url];
+                };
+                // The owner's announcement comes first, then the update notice.
+                if (manual || ![s showAnnouncement:announcement then:tellUpdate]) tellUpdate();
             });
         }];
     [task resume];
+}
+
+// The owner's announcement: updates.json "announcement" { id, title, text, and
+// optionally title_en, text_en }. Shown at every launch until the player mutes it; a
+// new id shows it again. "{ram}" in the text becomes what this app may use on this
+// phone. Returns NO, without calling `next`, when there is nothing to show.
+- (BOOL)showAnnouncement:(NSDictionary*)news then:(void (^)(void))next
+{
+    NSString* (^field)(NSString*) = ^NSString*(NSString* key) {
+        NSString* english = [key stringByAppendingString:@"_en"];
+        if (PESEnglish() && [news[english] isKindOfClass:NSString.class] && [news[english] length]) return news[english];
+        return [news[key] isKindOfClass:NSString.class] ? news[key] : @"";
+    };
+    NSString* text = field(@"text");
+    NSString* newsId = [news[@"id"] isKindOfClass:NSString.class] ? news[@"id"] : @"";
+    if (!text.length || !newsId.length || g_started.load()) return NO;
+    NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
+    if ([[d stringForKey:@"announcement_muted"] isEqualToString:newsId]) return NO;
+    NSString* ram = [NSString stringWithFormat:PESTr(@"เครื่องนี้แอพใช้แรมได้ %u MB"), android::perf::AvailableMemoryMB()];
+    ram = [([self memoryIsUnlocked] ? @"✅ " : @"⚠️ ") stringByAppendingString:ram];
+    text = [text stringByReplacingOccurrencesOfString:@"{ram}" withString:ram];
+    NSString* title = field(@"title");
+    UIAlertController* a = [UIAlertController alertControllerWithTitle:title.length ? title : PESTr(@"📢 ประกาศ")
+                                                              message:text
+                                                       preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:PESTr(@"ไม่ต้องแสดงอีก") style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction*) { [d setObject:newsId forKey:@"announcement_muted"]; next(); }]];
+    [a addAction:[UIAlertAction actionWithTitle:PESTr(@"รับทราบ") style:UIAlertActionStyleCancel
+        handler:^(UIAlertAction*) { next(); }]];
+    UIViewController* top = self;
+    while (top.presentedViewController) top = top.presentedViewController;
+    [top presentViewController:a animated:YES completion:nil];
+    return YES;
 }
 
 // A small informational alert for the manual check (up to date / failed).
