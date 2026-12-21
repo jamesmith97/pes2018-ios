@@ -82,6 +82,8 @@ namespace
     NSDictionary<NSNumber*, NSString*>* _mine;
     UIView* _menu;          // the long-press emoji bar and its dimmed backdrop
     UIButton* _bell;        // chat notifications on/off
+    NSDictionary* _replyTo; // the message being answered (long press > ตอบกลับ)
+    UIButton* _replyBar;    // "↩️ ตอบกลับ name: text  ✕" above the text field
     NSCache<NSNumber*, UIImage*>* _images;
     NSMutableSet<NSNumber*>* _imageLoading;
     UILabel* _note;
@@ -175,6 +177,17 @@ namespace
     _note.text = @"กำลังโหลดข้อความ…";
     [card addSubview:_note];
 
+    _replyBar = [UIButton buttonWithType:UIButtonTypeCustom];
+    _replyBar.translatesAutoresizingMaskIntoConstraints = NO;
+    _replyBar.backgroundColor = [UIColor colorWithRed:0.14 green:0.16 blue:0.15 alpha:1];
+    _replyBar.layer.cornerRadius = 8;
+    _replyBar.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
+    _replyBar.titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    [_replyBar setTitleColor:Lime() forState:UIControlStateNormal];
+    _replyBar.hidden = YES;
+    [_replyBar addTarget:self action:@selector(cancelReply) forControlEvents:UIControlEventTouchUpInside];
+    [card addSubview:_replyBar];
+
     _field = [UITextField new];
     _field.translatesAutoresizingMaskIntoConstraints = NO;
     _field.placeholder = @"พิมพ์ข้อความ…";
@@ -241,6 +254,10 @@ namespace
         [_note.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:12],
         [_note.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-12],
         [_field.topAnchor constraintEqualToAnchor:_note.bottomAnchor constant:4],
+        [_replyBar.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:12],
+        [_replyBar.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-12],
+        [_replyBar.centerYAnchor constraintEqualToAnchor:_note.centerYAnchor],
+        [_replyBar.heightAnchor constraintEqualToConstant:24],
         [_attach.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:12],
         [_attach.centerYAnchor constraintEqualToAnchor:_field.centerYAnchor],
         [_attach.widthAnchor constraintEqualToConstant:44],
@@ -454,10 +471,11 @@ namespace
     req.timeoutInterval = (body[@"image"] || body[@"file"]) ? 40 : 8;
     [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
     NSString* adminKey = [NSUserDefaults.standardUserDefaults stringForKey:kAdminKey];
-    if (adminKey.length) {
-        NSMutableDictionary* withKey = [body mutableCopy];
-        withKey[@"admin"] = adminKey;
-        body = withKey;
+    if (adminKey.length || _replyTo) {
+        NSMutableDictionary* more = [body mutableCopy];
+        if (adminKey.length) more[@"admin"] = adminKey;
+        if (_replyTo) more[@"reply_to"] = @([_replyTo[@"id"] longLongValue]);
+        body = more;
     }
     req.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
     __weak PESChatViewController* weakSelf = self;
@@ -470,7 +488,7 @@ namespace
             s->_photo.enabled = YES;
             s->_attach.enabled = YES;
             const BOOL ok = [obj isKindOfClass:NSDictionary.class] && [obj[@"ok"] boolValue];
-            if (ok) { s->_field.text = @""; [s load]; return; }
+            if (ok) { s->_field.text = @""; [s cancelReply]; [s load]; return; }
             NSString* reason = [obj isKindOfClass:NSDictionary.class] ? obj[@"reason"] : nil;
             if ([reason isEqual:@"slow"]) s->_note.text = @"ส่งถี่เกินไป รอสักครู่แล้วส่งใหม่";
             else if ([reason isEqual:@"slow_image"]) s->_note.text = @"ส่งรูปได้ทุก 30 วินาที รอสักครู่นะครับ";
@@ -508,6 +526,14 @@ namespace
     [s appendAttributedString:[[NSAttributedString alloc] initWithString:[NSString stringWithFormat:@"%@\n", time]
         attributes:@{NSForegroundColorAttributeName: [UIColor colorWithWhite:1 alpha:0.4], NSFontAttributeName: [UIFont systemFontOfSize:11]}]];
     NSDictionary* body = @{NSForegroundColorAttributeName: UIColor.whiteColor, NSFontAttributeName: [UIFont systemFontOfSize:15]};
+    if ([m[@"reply_to"] isKindOfClass:NSNumber.class] && [m[@"reply_to"] longLongValue] > 0) {
+        NSString* rn = [m[@"reply_name"] isKindOfClass:NSString.class] ? m[@"reply_name"] : @"";
+        NSString* rt = [m[@"reply_text"] isKindOfClass:NSString.class] && [m[@"reply_text"] length] ? m[@"reply_text"] : @"(รูป/ไฟล์ หรือข้อความที่ถูกลบ)";
+        if (rt.length > 50) rt = [[rt substringToIndex:50] stringByAppendingString:@"…"];
+        [s appendAttributedString:[[NSAttributedString alloc] initWithString:[NSString stringWithFormat:@"↩️ %@: %@\n", rn, rt] attributes:@{
+            NSForegroundColorAttributeName: [UIColor colorWithWhite:1 alpha:0.5],
+            NSFontAttributeName: [UIFont italicSystemFontOfSize:12]}]];
+    }
     NSNumber* imageId = [self imageIdOf:m];
     if (imageId) {
         UIImage* img = [_images objectForKey:imageId];
@@ -811,6 +837,7 @@ namespace
 
     // Copy, and save photo / open file where the message has one.
     NSMutableArray<UIButton*>* actions = [NSMutableArray array];
+    [actions addObject:[self menuButton:@"↩️ ตอบกลับ" action:@selector(replyTapped:) row:ip.row]];
     NSString* text = [m[@"text"] isKindOfClass:NSString.class] ? m[@"text"] : @"";
     if (text.length) [actions addObject:[self menuButton:@"📋 คัดลอกข้อความ" action:@selector(copyTapped:) row:ip.row]];
     if ([self imageIdOf:m] && [_images objectForKey:[self imageIdOf:m]])
@@ -870,6 +897,25 @@ namespace
 - (NSDictionary*)messageForTag:(NSInteger)row
 {
     return (row >= 0 && row < (NSInteger)_messages.count) ? _messages[row] : nil;
+}
+
+- (void)replyTapped:(UIButton*)b
+{
+    NSDictionary* m = [self messageForTag:b.tag];
+    [self closeMenu];
+    if (!m) return;
+    _replyTo = m;
+    NSString* name = [m[@"name"] isKindOfClass:NSString.class] ? m[@"name"] : @"";
+    NSString* text = [m[@"text"] isKindOfClass:NSString.class] && [m[@"text"] length] ? m[@"text"] : @"📷/📎";
+    [_replyBar setTitle:[NSString stringWithFormat:@"  ↩️ ตอบกลับ %@: %@   ✕  ", name, text] forState:UIControlStateNormal];
+    _replyBar.hidden = NO;
+    [_field becomeFirstResponder];
+}
+
+- (void)cancelReply
+{
+    _replyTo = nil;
+    _replyBar.hidden = YES;
 }
 
 - (void)copyTapped:(UIButton*)b

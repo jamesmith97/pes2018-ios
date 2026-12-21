@@ -40,8 +40,12 @@ const FILE_EVERY = 60000;
 const EMOJI = ["👍", "❤️", "😂", "😮", "😢", "😡"];
 const REFUSED_FILES = /\.(cpk|xex|iso|god|xcp|bin|img|dat|zip|rar|7z|ipa|apk)$/i;
 
+//   POST /chat may carry "reply_to" (a message id); GET /chat then gives reply_to, reply_name and
+//   reply_text (the first 80 characters, empty once that message is deleted).
 const CHAT_COLUMNS = "c.id AS id, c.name AS name, c.text AS text, c.at AS at, c.image AS image, c.dev AS dev, " +
-  "c.file AS file, f.name AS file_name, f.size AS file_size FROM chat c LEFT JOIN chat_files f ON f.id = c.file";
+  "c.file AS file, f.name AS file_name, f.size AS file_size, c.reply_to AS reply_to, r.name AS reply_name, " +
+  "CASE WHEN r.hidden = 0 THEN substr(r.text, 1, 80) ELSE '' END AS reply_text " +
+  "FROM chat c LEFT JOIN chat_files f ON f.id = c.file LEFT JOIN chat r ON r.id = c.reply_to";
 
 async function readChat(db, url) {
   const after = Math.max(0, parseInt(url.searchParams.get("after") || "0", 10) || 0);
@@ -197,6 +201,7 @@ async function postChat(db, body, env) {
   // Only the dev may use a name the dev has used.
   if (!dev && await db.prepare("SELECT 1 AS y FROM chat WHERE dev = 1 AND lower(name) = lower(?) LIMIT 1").bind(name).first())
     return json({ ok: false, reason: "name_taken" });
+  const replyTo = parseInt(body.reply_to, 10) || 0;
   const now = Date.now();
   const last = await db.prepare("SELECT MAX(at) AS t FROM chat WHERE device = ?").bind(device).first();
   if (last && last.t && now - last.t < 3000) return json({ ok: false, reason: "slow" });
@@ -214,8 +219,8 @@ async function postChat(db, body, env) {
     const r = await db.prepare("INSERT INTO chat_files (name, size, data, at) VALUES (?, ?, ?, ?)").bind(fileName, file.length, file, now).run();
     fileId = r.meta.last_row_id;
   }
-  await db.prepare("INSERT INTO chat (device, name, text, at, hidden, image, file, dev) VALUES (?, ?, ?, ?, 0, ?, ?, ?)")
-    .bind(device, name, text, now, imageId, fileId, dev).run();
+  await db.prepare("INSERT INTO chat (device, name, text, at, hidden, image, file, dev, reply_to) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)")
+    .bind(device, name, text, now, imageId, fileId, dev, replyTo > 0 ? replyTo : null).run();
   return json({ ok: true });
 }
 
