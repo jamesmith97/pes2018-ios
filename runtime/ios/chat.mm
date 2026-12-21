@@ -3,15 +3,22 @@
 //   POST /chat { device, name, text, image? } -> { ok, reason? }
 //        image = a base64 JPEG (at most ~250 KB, resized here to 800 px)
 //   GET  /chat/img?id=<n>  -> the JPEG of a message whose "image" is n
+//   GET  /chat?...&from=<oldest id>&device=<id> also -> reactions [{message, emoji, n}], mine [{message, emoji}]
+//   POST /chat/react { device, id, emoji } -> one reaction per device and message, Facebook style
+//   POST /chat { ..., file, file_name } -> a file of at most 1 MB; GET /chat/file?id=<n> fetches it
+// A long press on a message opens the emoji bar with "copy" (and "save photo" / "open file").
 // The list is polled every 4 s while the room is open. Nicknames are the player's
 // own choice, kept on the phone; the worker keeps the device id only to block
 // a spammer (chat_bans) and to hold each device to one message every 3 s.
 #import "chat.h"
+#import <UserNotifications/UserNotifications.h>
 
 namespace
 {
     UIColor* Lime() { return [UIColor colorWithRed:0.776 green:1.0 blue:0.239 alpha:1]; }
     NSString* const kNameKey = @"chat_name";
+    NSArray<NSString*>* Emoji() { return @[ @"👍", @"❤️", @"😂", @"😮", @"😢", @"😡" ]; }
+    const NSUInteger kMaxFile = 1024 * 1024;
 
     // Fits a photo into maxSide pixels and compresses it to a JPEG under maxBytes.
     NSData* ChatJPEG(UIImage* image, CGFloat maxSide, NSUInteger maxBytes)
@@ -64,6 +71,12 @@ namespace
     UITextField* _field;
     UIButton* _send;
     UIButton* _photo;
+    UIButton* _attach;
+    // Reactions of the messages shown: message id -> { emoji -> count }, and this device's own.
+    NSDictionary<NSNumber*, NSDictionary<NSString*, NSNumber*>*>* _reactions;
+    NSDictionary<NSNumber*, NSString*>* _mine;
+    UIView* _menu;          // the long-press emoji bar and its dimmed backdrop
+    UIButton* _bell;        // chat notifications on/off
     NSCache<NSNumber*, UIImage*>* _images;
     NSMutableSet<NSNumber*>* _imageLoading;
     UILabel* _note;
@@ -120,6 +133,14 @@ namespace
     [nameButton addTarget:self action:@selector(askName) forControlEvents:UIControlEventTouchUpInside];
     [card addSubview:nameButton];
 
+    _bell = [UIButton buttonWithType:UIButtonTypeSystem];
+    _bell.translatesAutoresizingMaskIntoConstraints = NO;
+    _bell.titleLabel.font = [UIFont systemFontOfSize:18];
+    [_bell addTarget:self action:@selector(bellTapped) forControlEvents:UIControlEventTouchUpInside];
+    [card addSubview:_bell];
+    [self showBell];
+    if (PESChatNotifyOn()) PESChatAskNotifyPermission();
+
     UIButton* close = [UIButton buttonWithType:UIButtonTypeSystem];
     close.translatesAutoresizingMaskIntoConstraints = NO;
     [close setTitle:@"ปิด" forState:UIControlStateNormal];
@@ -136,6 +157,7 @@ namespace
     _table.estimatedRowHeight = 44;
     _table.delegate = self;   // a tap on a photo opens it full screen
     [_table registerClass:UITableViewCell.class forCellReuseIdentifier:@"m"];
+    [_table addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(longPressed:)]];
     [card addSubview:_table];
 
     _note = [UILabel new];
@@ -169,6 +191,15 @@ namespace
     [_photo addTarget:self action:@selector(photoTapped) forControlEvents:UIControlEventTouchUpInside];
     [card addSubview:_photo];
 
+    _attach = [UIButton buttonWithType:UIButtonTypeSystem];
+    _attach.translatesAutoresizingMaskIntoConstraints = NO;
+    [_attach setTitle:@"📎" forState:UIControlStateNormal];
+    _attach.titleLabel.font = [UIFont systemFontOfSize:20];
+    _attach.backgroundColor = [UIColor colorWithWhite:1 alpha:0.08];
+    _attach.layer.cornerRadius = 10;
+    [_attach addTarget:self action:@selector(attachTapped) forControlEvents:UIControlEventTouchUpInside];
+    [card addSubview:_attach];
+
     _send = [UIButton buttonWithType:UIButtonTypeSystem];
     _send.translatesAutoresizingMaskIntoConstraints = NO;
     [_send setTitle:@"ส่ง" forState:UIControlStateNormal];
@@ -194,6 +225,8 @@ namespace
         [close.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16],
         [nameButton.centerYAnchor constraintEqualToAnchor:title.centerYAnchor],
         [nameButton.trailingAnchor constraintEqualToAnchor:close.leadingAnchor constant:-16],
+        [_bell.centerYAnchor constraintEqualToAnchor:title.centerYAnchor],
+        [_bell.trailingAnchor constraintEqualToAnchor:nameButton.leadingAnchor constant:-12],
         [_table.topAnchor constraintEqualToAnchor:title.bottomAnchor constant:8],
         [_table.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:8],
         [_table.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-8],
@@ -201,7 +234,11 @@ namespace
         [_note.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:12],
         [_note.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-12],
         [_field.topAnchor constraintEqualToAnchor:_note.bottomAnchor constant:4],
-        [_photo.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:12],
+        [_attach.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:12],
+        [_attach.centerYAnchor constraintEqualToAnchor:_field.centerYAnchor],
+        [_attach.widthAnchor constraintEqualToConstant:44],
+        [_attach.heightAnchor constraintEqualToConstant:38],
+        [_photo.leadingAnchor constraintEqualToAnchor:_attach.trailingAnchor constant:8],
         [_photo.centerYAnchor constraintEqualToAnchor:_field.centerYAnchor],
         [_photo.widthAnchor constraintEqualToConstant:44],
         [_photo.heightAnchor constraintEqualToConstant:38],
@@ -270,7 +307,10 @@ namespace
 {
     if (_loading) return;
     _loading = true;
-    NSURL* url = [NSURL URLWithString:[NSString stringWithFormat:@"%@/chat?after=%lld", _server, _lastId]];
+    const long long from = _messages.count ? [_messages.firstObject[@"id"] longLongValue] : 0;
+    NSURL* url = [NSURL URLWithString:from
+        ? [NSString stringWithFormat:@"%@/chat?after=%lld&from=%lld&device=%@", _server, _lastId, from, _device ?: @""]
+        : [NSString stringWithFormat:@"%@/chat?after=%lld", _server, _lastId]];
     NSURLSessionConfiguration* cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
     cfg.timeoutIntervalForRequest = 8;
     __weak PESChatViewController* weakSelf = self;
@@ -300,7 +340,27 @@ namespace
             // Read up to here: the launcher's 💬 badge counts from this id.
             if (s->_lastId > [NSUserDefaults.standardUserDefaults doubleForKey:@"chat_last_seen"])
                 [NSUserDefaults.standardUserDefaults setDouble:(double)s->_lastId forKey:@"chat_last_seen"];
-            s->_note.text = s->_messages.count ? @"สุภาพกันนะครับ · ข้อความแสดงให้ทุกคนเห็น" : @"ยังไม่มีข้อความ เริ่มทักทายได้เลย";
+            s->_note.text = s->_messages.count ? @"สุภาพกันนะครับ · กดค้างที่ข้อความเพื่อรีแอ็กหรือก๊อป" : @"ยังไม่มีข้อความ เริ่มทักทายได้เลย";
+            BOOL reactionsChanged = NO;
+            if ([obj[@"reactions"] isKindOfClass:NSArray.class]) {
+                NSMutableDictionary* all = [NSMutableDictionary dictionary];
+                for (NSDictionary* r in obj[@"reactions"]) {
+                    if (![r isKindOfClass:NSDictionary.class] || ![r[@"emoji"] isKindOfClass:NSString.class]) continue;
+                    NSNumber* mid = @([r[@"message"] longLongValue]);
+                    NSMutableDictionary* one = all[mid] ?: [NSMutableDictionary dictionary];
+                    one[r[@"emoji"]] = @([r[@"n"] longValue]);
+                    all[mid] = one;
+                }
+                NSMutableDictionary* mine = [NSMutableDictionary dictionary];
+                for (NSDictionary* r in [obj[@"mine"] isKindOfClass:NSArray.class] ? obj[@"mine"] : @[]) {
+                    if ([r isKindOfClass:NSDictionary.class] && [r[@"emoji"] isKindOfClass:NSString.class])
+                        mine[@([r[@"message"] longLongValue])] = r[@"emoji"];
+                }
+                reactionsChanged = ![all isEqualToDictionary:s->_reactions ?: @{}] || ![mine isEqualToDictionary:s->_mine ?: @{}];
+                s->_reactions = all;
+                s->_mine = mine;
+            }
+            if (reactionsChanged && !list.count) [s->_table reloadData];
             if (list.count) {
                 [s->_table reloadData];
                 if (s->_messages.count)
@@ -371,9 +431,10 @@ namespace
 {
     _send.enabled = NO;
     _photo.enabled = NO;
+    _attach.enabled = NO;
     NSMutableURLRequest* req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:[_server stringByAppendingString:@"/chat"]]];
     req.HTTPMethod = @"POST";
-    req.timeoutInterval = body[@"image"] ? 30 : 8;
+    req.timeoutInterval = (body[@"image"] || body[@"file"]) ? 40 : 8;
     [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
     req.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
     __weak PESChatViewController* weakSelf = self;
@@ -384,12 +445,16 @@ namespace
             if (!s) return;
             s->_send.enabled = YES;
             s->_photo.enabled = YES;
+            s->_attach.enabled = YES;
             const BOOL ok = [obj isKindOfClass:NSDictionary.class] && [obj[@"ok"] boolValue];
             if (ok) { s->_field.text = @""; [s load]; return; }
             NSString* reason = [obj isKindOfClass:NSDictionary.class] ? obj[@"reason"] : nil;
             if ([reason isEqual:@"slow"]) s->_note.text = @"ส่งถี่เกินไป รอสักครู่แล้วส่งใหม่";
             else if ([reason isEqual:@"slow_image"]) s->_note.text = @"ส่งรูปได้ทุก 30 วินาที รอสักครู่นะครับ";
             else if ([reason isEqual:@"big"]) s->_note.text = @"รูปใหญ่เกินไป ลองรูปอื่น";
+            else if ([reason isEqual:@"big_file"]) s->_note.text = @"ไฟล์ต้องไม่เกิน 1 MB";
+            else if ([reason isEqual:@"file_type"]) s->_note.text = @"ส่งไฟล์ชนิดนี้ไม่ได้ (ไฟล์เกม/ไฟล์บีบอัด)";
+            else if ([reason isEqual:@"slow_file"]) s->_note.text = @"ส่งไฟล์ได้นาทีละ 1 ไฟล์ รอสักครู่นะครับ";
             else if ([reason isEqual:@"banned"]) s->_note.text = @"เครื่องนี้ถูกปิดการส่งข้อความ";
             else s->_note.text = @"ส่งไม่สำเร็จ ลองใหม่อีกครั้ง";
         });
@@ -429,6 +494,25 @@ namespace
         if (text.length) [s appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n" attributes:body]];
     }
     [s appendAttributedString:[[NSAttributedString alloc] initWithString:text attributes:body]];
+    if ([m[@"file"] isKindOfClass:NSNumber.class] && [m[@"file"] longLongValue] > 0) {
+        NSString* fileName = [m[@"file_name"] isKindOfClass:NSString.class] ? m[@"file_name"] : @"ไฟล์";
+        const double kb = [m[@"file_size"] doubleValue] / 1024.0;
+        NSString* line = [NSString stringWithFormat:@"%@📎 %@ (%@) · แตะเพื่อเปิด", text.length ? @"\n" : @"", fileName,
+                          kb >= 1024 ? [NSString stringWithFormat:@"%.1f MB", kb / 1024.0] : [NSString stringWithFormat:@"%.0f KB", MAX(1.0, kb)]];
+        [s appendAttributedString:[[NSAttributedString alloc] initWithString:line
+            attributes:@{NSForegroundColorAttributeName: Lime(), NSFontAttributeName: [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold],
+                         NSUnderlineStyleAttributeName: @(NSUnderlineStyleSingle)}]];
+    }
+    NSNumber* mid = @([m[@"id"] longLongValue]);
+    NSDictionary<NSString*, NSNumber*>* counts = _reactions[mid];
+    if (counts.count) {
+        NSMutableString* line = [NSMutableString stringWithString:@"\n"];
+        for (NSString* e in Emoji()) if (counts[e].longValue > 0) [line appendFormat:@"%@ %ld   ", e, counts[e].longValue];
+        NSString* mine = _mine[mid];
+        [s appendAttributedString:[[NSAttributedString alloc] initWithString:line attributes:@{
+            NSForegroundColorAttributeName: mine ? Lime() : [UIColor colorWithWhite:1 alpha:0.75],
+            NSFontAttributeName: [UIFont systemFontOfSize:13 weight:mine ? UIFontWeightBold : UIFontWeightRegular]}]];
+    }
     cell.textLabel.attributedText = s;
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
     cell.textLabel.numberOfLines = 0;
@@ -465,7 +549,12 @@ namespace
 - (void)tableView:(UITableView*)tableView didSelectRowAtIndexPath:(NSIndexPath*)indexPath
 {
     [tableView deselectRowAtIndexPath:indexPath animated:NO];
-    NSNumber* imageId = [self imageIdOf:_messages[indexPath.row]];
+    NSDictionary* m = _messages[indexPath.row];
+    if ([m[@"file"] isKindOfClass:NSNumber.class] && [m[@"file"] longLongValue] > 0) {
+        [self openFile:m from:[tableView cellForRowAtIndexPath:indexPath]];
+        return;
+    }
+    NSNumber* imageId = [self imageIdOf:m];
     UIImage* img = imageId ? [_images objectForKey:imageId] : nil;
     if (!img) return;
     PESChatPhotoViewController* vc = [PESChatPhotoViewController new];
@@ -475,8 +564,316 @@ namespace
     [self presentViewController:vc animated:YES completion:nil];
 }
 
+// ---- notifications ----------------------------------------------------------------
+- (void)showBell
+{
+    [_bell setTitle:PESChatNotifyOn() ? @"🔔" : @"🔕" forState:UIControlStateNormal];
+}
+
+- (void)bellTapped
+{
+    const bool on = !PESChatNotifyOn();
+    [NSUserDefaults.standardUserDefaults setBool:!on forKey:@"chat_notify_off"];
+    [self showBell];
+    _note.text = on ? @"เปิดแจ้งเตือนแชทแล้ว" : @"ปิดแจ้งเตือนแชทแล้ว";
+    if (on) PESChatAskNotifyPermission();
+}
+
+// ---- files ----------------------------------------------------------------------
+- (void)attachTapped
+{
+    if ([NSUserDefaults.standardUserDefaults stringForKey:kNameKey].length < 2) { [self askName]; return; }
+    UIDocumentPickerViewController* picker = [[UIDocumentPickerViewController alloc]
+        initWithDocumentTypes:@[ @"public.item", @"public.data", @"public.content" ] inMode:UIDocumentPickerModeImport];
+    picker.delegate = self;
+    picker.allowsMultipleSelection = NO;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController*)controller didPickDocumentsAtURLs:(NSArray<NSURL*>*)urls
+{
+    NSURL* url = urls.firstObject;
+    if (!url) return;
+    const BOOL scoped = [url startAccessingSecurityScopedResource];
+    NSNumber* size = nil;
+    [url getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
+    NSData* data = (size && size.unsignedLongLongValue <= kMaxFile) ? [NSData dataWithContentsOfURL:url] : nil;
+    if (scoped) [url stopAccessingSecurityScopedResource];
+    if (!data || data.length > kMaxFile || data.length == 0) { _note.text = @"ไฟล์ต้องไม่เกิน 1 MB"; return; }
+    NSString* name = [NSUserDefaults.standardUserDefaults stringForKey:kNameKey];
+    NSString* text = [_field.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (text.length > 200) text = [text substringToIndex:200];
+    _note.text = @"กำลังส่งไฟล์…";
+    [self post:@{@"device": _device ?: @"", @"name": name ?: @"", @"text": text ?: @"",
+                 @"file": [data base64EncodedStringWithOptions:0], @"file_name": url.lastPathComponent ?: @"file"}];
+}
+
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController*)controller {}
+
+// Fetches a message's file into a temporary folder under its own name and offers the share sheet
+// (Save to Files, AirDrop, open in another app).
+- (void)openFile:(NSDictionary*)m from:(UIView*)source
+{
+    NSString* name = [m[@"file_name"] isKindOfClass:NSString.class] && [m[@"file_name"] length] ? m[@"file_name"] : @"file";
+    name = [name stringByReplacingOccurrencesOfString:@"/" withString:@"_"];
+    NSURL* url = [NSURL URLWithString:[NSString stringWithFormat:@"%@/chat/file?id=%lld", _server, [m[@"file"] longLongValue]]];
+    _note.text = @"กำลังโหลดไฟล์…";
+    __weak PESChatViewController* weakSelf = self;
+    [[NSURLSession.sharedSession dataTaskWithURL:url completionHandler:^(NSData* data, NSURLResponse* resp, NSError* error) {
+        NSURL* saved = nil;
+        if (data && !error && [(NSHTTPURLResponse*)resp statusCode] == 200) {
+            NSURL* dir = [NSFileManager.defaultManager.temporaryDirectory URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
+            [NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nil];
+            saved = [dir URLByAppendingPathComponent:name];
+            if (![data writeToURL:saved atomically:YES]) saved = nil;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            PESChatViewController* s = weakSelf;
+            if (!s) return;
+            if (!saved) { s->_note.text = @"โหลดไฟล์ไม่สำเร็จ ลองใหม่อีกครั้ง"; return; }
+            s->_note.text = @"สุภาพกันนะครับ · กดค้างที่ข้อความเพื่อรีแอ็กหรือก๊อป";
+            UIActivityViewController* share = [[UIActivityViewController alloc] initWithActivityItems:@[ saved ] applicationActivities:nil];
+            share.popoverPresentationController.sourceView = source ?: s.view;
+            share.popoverPresentationController.sourceRect = source ? source.bounds : CGRectMake(s.view.bounds.size.width / 2, s.view.bounds.size.height / 2, 1, 1);
+            [s presentViewController:share animated:YES completion:nil];
+        });
+    }] resume];
+}
+
+// ---- long press: emoji bar, copy --------------------------------------------------
+- (void)longPressed:(UILongPressGestureRecognizer*)g
+{
+    if (g.state != UIGestureRecognizerStateBegan || _menu) return;
+    NSIndexPath* ip = [_table indexPathForRowAtPoint:[g locationInView:_table]];
+    if (!ip || ip.row >= (NSInteger)_messages.count) return;
+    NSDictionary* m = _messages[ip.row];
+    UIImpactFeedbackGenerator* tick = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+    [tick impactOccurred];
+
+    UIButton* backdrop = [UIButton buttonWithType:UIButtonTypeCustom];
+    backdrop.frame = self.view.bounds;
+    backdrop.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    backdrop.backgroundColor = [UIColor colorWithWhite:0 alpha:0.25];
+    [backdrop addTarget:self action:@selector(closeMenu) forControlEvents:UIControlEventTouchUpInside];
+
+    // The emoji row, a pill like Facebook's.
+    UIStackView* emojiRow = [UIStackView new];
+    emojiRow.spacing = 4;
+    NSString* mine = _mine[@([m[@"id"] longLongValue])];
+    for (NSString* e in Emoji()) {
+        UIButton* b = [UIButton buttonWithType:UIButtonTypeSystem];
+        [b setTitle:e forState:UIControlStateNormal];
+        b.titleLabel.font = [UIFont systemFontOfSize:30];
+        b.layer.cornerRadius = 22;
+        b.backgroundColor = [e isEqualToString:mine] ? [Lime() colorWithAlphaComponent:0.35] : UIColor.clearColor;
+        [b.widthAnchor constraintEqualToConstant:46].active = YES;
+        [b.heightAnchor constraintEqualToConstant:46].active = YES;
+        b.tag = ip.row;
+        [b addTarget:self action:@selector(emojiTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [emojiRow addArrangedSubview:b];
+    }
+    UIView* pill = [UIView new];
+    pill.backgroundColor = [UIColor colorWithRed:0.14 green:0.16 blue:0.15 alpha:1];
+    pill.layer.cornerRadius = 30;
+    pill.layer.borderWidth = 1;
+    pill.layer.borderColor = [Lime() colorWithAlphaComponent:0.4].CGColor;
+    emojiRow.translatesAutoresizingMaskIntoConstraints = NO;
+    [pill addSubview:emojiRow];
+    [NSLayoutConstraint activateConstraints:@[
+        [emojiRow.leadingAnchor constraintEqualToAnchor:pill.leadingAnchor constant:8],
+        [emojiRow.trailingAnchor constraintEqualToAnchor:pill.trailingAnchor constant:-8],
+        [emojiRow.topAnchor constraintEqualToAnchor:pill.topAnchor constant:7],
+        [emojiRow.bottomAnchor constraintEqualToAnchor:pill.bottomAnchor constant:-7],
+    ]];
+
+    // Copy, and save photo / open file where the message has one.
+    NSMutableArray<UIButton*>* actions = [NSMutableArray array];
+    NSString* text = [m[@"text"] isKindOfClass:NSString.class] ? m[@"text"] : @"";
+    if (text.length) [actions addObject:[self menuButton:@"📋 คัดลอกข้อความ" action:@selector(copyTapped:) row:ip.row]];
+    if ([self imageIdOf:m] && [_images objectForKey:[self imageIdOf:m]])
+        [actions addObject:[self menuButton:@"💾 บันทึกรูป" action:@selector(saveImageTapped:) row:ip.row]];
+    if ([m[@"file"] isKindOfClass:NSNumber.class] && [m[@"file"] longLongValue] > 0)
+        [actions addObject:[self menuButton:@"📎 เปิดไฟล์" action:@selector(openFileTapped:) row:ip.row]];
+    UIStackView* menu = [[UIStackView alloc] initWithArrangedSubviews:[@[ pill ] arrayByAddingObjectsFromArray:actions]];
+    menu.axis = UILayoutConstraintAxisVertical;
+    menu.alignment = UIStackViewAlignmentCenter;
+    menu.spacing = 8;
+    const CGSize size = [menu systemLayoutSizeFittingSize:UILayoutFittingCompressedSize];
+    const CGRect cell = [_table convertRect:[_table rectForRowAtIndexPath:ip] toView:self.view];
+    CGFloat y = CGRectGetMinY(cell) - size.height - 6;
+    if (y < self.view.safeAreaInsets.top + 6) y = CGRectGetMaxY(cell) + 6;
+    y = MIN(y, self.view.bounds.size.height - size.height - 10);
+    menu.frame = CGRectMake((self.view.bounds.size.width - size.width) / 2, y, size.width, size.height);
+    [backdrop addSubview:menu];
+    menu.transform = CGAffineTransformMakeScale(0.6, 0.6);
+    menu.alpha = 0;
+    [self.view addSubview:backdrop];
+    _menu = backdrop;
+    [UIView animateWithDuration:0.22 delay:0 usingSpringWithDamping:0.7 initialSpringVelocity:0.5 options:0
+                     animations:^{ menu.transform = CGAffineTransformIdentity; menu.alpha = 1; } completion:nil];
+}
+
+- (UIButton*)menuButton:(NSString*)title action:(SEL)action row:(NSInteger)row
+{
+    UIButton* b = [UIButton buttonWithType:UIButtonTypeSystem];
+    [b setTitle:title forState:UIControlStateNormal];
+    [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    b.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    b.backgroundColor = [UIColor colorWithRed:0.14 green:0.16 blue:0.15 alpha:1];
+    b.layer.cornerRadius = 12;
+    b.contentEdgeInsets = UIEdgeInsetsMake(9, 18, 9, 18);
+    b.tag = row;
+    [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    return b;
+}
+
+- (void)closeMenu
+{
+    UIView* menu = _menu;
+    _menu = nil;
+    [UIView animateWithDuration:0.15 animations:^{ menu.alpha = 0; } completion:^(BOOL finished) { [menu removeFromSuperview]; }];
+}
+
+- (NSDictionary*)messageForTag:(NSInteger)row
+{
+    return (row >= 0 && row < (NSInteger)_messages.count) ? _messages[row] : nil;
+}
+
+- (void)copyTapped:(UIButton*)b
+{
+    NSDictionary* m = [self messageForTag:b.tag];
+    if ([m[@"text"] isKindOfClass:NSString.class]) UIPasteboard.generalPasteboard.string = m[@"text"];
+    [self closeMenu];
+    _note.text = @"คัดลอกข้อความแล้ว";
+}
+
+- (void)saveImageTapped:(UIButton*)b
+{
+    NSDictionary* m = [self messageForTag:b.tag];
+    UIImage* img = m ? [_images objectForKey:[self imageIdOf:m] ?: @0] : nil;
+    [self closeMenu];
+    if (!img) return;
+    UIActivityViewController* share = [[UIActivityViewController alloc] initWithActivityItems:@[ img ] applicationActivities:nil];
+    share.popoverPresentationController.sourceView = self.view;
+    share.popoverPresentationController.sourceRect = CGRectMake(self.view.bounds.size.width / 2, self.view.bounds.size.height / 2, 1, 1);
+    [self presentViewController:share animated:YES completion:nil];
+}
+
+- (void)openFileTapped:(UIButton*)b
+{
+    NSDictionary* m = [self messageForTag:b.tag];
+    [self closeMenu];
+    if (m) [self openFile:m from:nil];
+}
+
+- (void)emojiTapped:(UIButton*)b
+{
+    NSDictionary* m = [self messageForTag:b.tag];
+    NSString* emoji = [b titleForState:UIControlStateNormal];
+    [self closeMenu];
+    if (!m || !emoji.length || _device.length == 0) return;
+    // Shown at once; the next poll brings everyone's counts.
+    NSNumber* mid = @([m[@"id"] longLongValue]);
+    NSMutableDictionary* mine = [_mine mutableCopy] ?: [NSMutableDictionary dictionary];
+    NSMutableDictionary* all = [_reactions mutableCopy] ?: [NSMutableDictionary dictionary];
+    NSMutableDictionary* counts = [all[mid] mutableCopy] ?: [NSMutableDictionary dictionary];
+    NSString* had = mine[mid];
+    if (had) counts[had] = @(MAX(0L, counts[had].longValue - 1));
+    if ([had isEqualToString:emoji]) [mine removeObjectForKey:mid];
+    else { mine[mid] = emoji; counts[emoji] = @(counts[emoji].longValue + 1); }
+    all[mid] = counts;
+    _mine = mine;
+    _reactions = all;
+    [_table reloadRowsAtIndexPaths:@[[NSIndexPath indexPathForRow:b.tag inSection:0]] withRowAnimation:UITableViewRowAnimationNone];
+    NSMutableURLRequest* req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:[_server stringByAppendingString:@"/chat/react"]]];
+    req.HTTPMethod = @"POST";
+    req.timeoutInterval = 8;
+    [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    req.HTTPBody = [NSJSONSerialization dataWithJSONObject:@{@"device": _device, @"id": mid, @"emoji": emoji} options:0 error:nil];
+    [[NSURLSession.sharedSession dataTaskWithRequest:req completionHandler:^(NSData* d, NSURLResponse* r, NSError* e) {}] resume];
+}
+
 - (void)dealloc
 {
     [NSNotificationCenter.defaultCenter removeObserver:self];
 }
 @end
+
+// ---- notifications (see chat.h) -----------------------------------------------------
+bool PESChatNotifyOn()
+{
+    return ![NSUserDefaults.standardUserDefaults boolForKey:@"chat_notify_off"];
+}
+
+void PESChatAskNotifyPermission()
+{
+    [UNUserNotificationCenter.currentNotificationCenter
+        requestAuthorizationWithOptions:(UNAuthorizationOptionAlert | UNAuthorizationOptionSound | UNAuthorizationOptionBadge)
+                      completionHandler:^(BOOL granted, NSError* error) { (void)granted; (void)error; }];
+}
+
+NSArray<NSDictionary*>* PESChatTakeUnnotified(NSArray* list)
+{
+    NSUserDefaults* ud = NSUserDefaults.standardUserDefaults;
+    // Messages already read in the chat window never notify.
+    const long long done = (long long)MAX([ud doubleForKey:@"chat_notified"], [ud doubleForKey:@"chat_last_seen"]);
+    NSString* me = [ud stringForKey:@"chat_name"];
+    NSMutableArray* out = [NSMutableArray array];
+    long long newest = done;
+    for (NSDictionary* m in [list isKindOfClass:NSArray.class] ? list : @[]) {
+        if (![m isKindOfClass:NSDictionary.class]) continue;
+        const long long mid = [m[@"id"] longLongValue];
+        if (mid <= done) continue;
+        newest = MAX(newest, mid);
+        if (me.length && [m[@"name"] isEqual:me]) continue;
+        [out addObject:m];
+    }
+    if (newest > done) [ud setDouble:(double)newest forKey:@"chat_notified"];
+    // The first look on this phone only sets the starting point.
+    return done > 0 ? out : @[];
+}
+
+static NSString* ChatPreview(NSDictionary* m)
+{
+    NSString* text = [m[@"text"] isKindOfClass:NSString.class] ? m[@"text"] : @"";
+    if (text.length) return text;
+    if ([m[@"image"] isKindOfClass:NSNumber.class]) return @"📷 ส่งรูป";
+    if ([m[@"file"] isKindOfClass:NSNumber.class])
+        return [NSString stringWithFormat:@"📎 %@", [m[@"file_name"] isKindOfClass:NSString.class] ? m[@"file_name"] : @"ไฟล์"];
+    return @"ข้อความใหม่";
+}
+
+void PESChatBackgroundCheck(void (^done)(BOOL newData))
+{
+    NSUserDefaults* ud = NSUserDefaults.standardUserDefaults;
+    NSString* server = [ud stringForKey:@"stats_url"];
+    const long long after = (long long)MAX([ud doubleForKey:@"chat_notified"], [ud doubleForKey:@"chat_last_seen"]);
+    if (!PESChatNotifyOn() || !server.length) { done(NO); return; }
+    NSURL* url = [NSURL URLWithString:[NSString stringWithFormat:@"%@/chat?after=%lld", server, after]];
+    NSURLSessionConfiguration* cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+    cfg.timeoutIntervalForRequest = 15;
+    [[[NSURLSession sessionWithConfiguration:cfg] dataTaskWithURL:url
+        completionHandler:^(NSData* data, NSURLResponse* resp, NSError* error) {
+        id obj = (data && !error) ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NSArray* list = [obj isKindOfClass:NSDictionary.class] ? obj[@"messages"] : nil;
+            NSArray<NSDictionary*>* fresh = PESChatTakeUnnotified(list);
+            // A few one by one; more than that as one summary.
+            NSArray<NSDictionary*>* shown = fresh.count > 3 ? @[ fresh.lastObject ] : fresh;
+            for (NSDictionary* m in shown) {
+                UNMutableNotificationContent* c = [UNMutableNotificationContent new];
+                NSString* name = [m[@"name"] isKindOfClass:NSString.class] ? m[@"name"] : @"แชท";
+                c.title = fresh.count > 3 ? [NSString stringWithFormat:@"💬 แชท PES 2018 · %lu ข้อความใหม่", (unsigned long)fresh.count]
+                                          : [NSString stringWithFormat:@"💬 %@", name];
+                c.body = fresh.count > 3 ? [NSString stringWithFormat:@"%@: %@", name, ChatPreview(m)] : ChatPreview(m);
+                c.sound = UNNotificationSound.defaultSound;
+                c.threadIdentifier = @"pes2018-chat";
+                NSString* ident = [NSString stringWithFormat:@"pes2018-chat-%@", m[@"id"]];
+                [UNUserNotificationCenter.currentNotificationCenter
+                    addNotificationRequest:[UNNotificationRequest requestWithIdentifier:ident content:c trigger:nil]
+                     withCompletionHandler:nil];
+            }
+            done(fresh.count > 0);
+        });
+    }] resume];
+}

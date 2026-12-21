@@ -5,7 +5,7 @@ CREATE TABLE IF NOT EXISTS hearts (id TEXT PRIMARY KEY, at INTEGER);
 CREATE TABLE IF NOT EXISTS keys (id TEXT PRIMARY KEY, name TEXT, revoked INTEGER DEFAULT 0, max_devices INTEGER DEFAULT 2, first INTEGER);
 CREATE TABLE IF NOT EXISTS key_devices (key TEXT, device TEXT, first INTEGER, last INTEGER, PRIMARY KEY (key, device));
 -- Players' chat (GET/POST /chat). chat.hidden = 1 hides a message; chat_bans blocks a device.
-CREATE TABLE IF NOT EXISTS chat (id INTEGER PRIMARY KEY AUTOINCREMENT, device TEXT, name TEXT, text TEXT, at INTEGER, hidden INTEGER DEFAULT 0, image INTEGER);
+CREATE TABLE IF NOT EXISTS chat (id INTEGER PRIMARY KEY AUTOINCREMENT, device TEXT, name TEXT, text TEXT, at INTEGER, hidden INTEGER DEFAULT 0, image INTEGER, file INTEGER);
 CREATE INDEX IF NOT EXISTS chat_device ON chat (device, at);
 CREATE TABLE IF NOT EXISTS chat_bans (device TEXT PRIMARY KEY);
 -- Chat photos (POST /chat "image", GET /chat/img?id=). chat.image points here.
@@ -13,3 +13,8 @@ CREATE TABLE IF NOT EXISTS chat_bans (device TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS chat_images (id INTEGER PRIMARY KEY AUTOINCREMENT, data BLOB, at INTEGER);
 -- Who is online (POST /ping): one row per app install, refreshed every minute.
 CREATE TABLE IF NOT EXISTS presence (id TEXT PRIMARY KEY, at INTEGER);
+-- Chat reactions (POST /chat/react): one emoji per device and message.
+CREATE TABLE IF NOT EXISTS chat_reactions (message INTEGER, device TEXT, emoji TEXT, at INTEGER, PRIMARY KEY (message, device));
+-- Chat files (POST /chat "file", GET /chat/file?id=). chat.file points here.
+-- A database made before files existed also needs: ALTER TABLE chat ADD COLUMN file INTEGER;
+CREATE TABLE IF NOT EXISTS chat_files (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, size INTEGER, data BLOB, at INTEGER);

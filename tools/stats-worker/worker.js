@@ -15,19 +15,84 @@ const DEFAULT_MAX_DEVICES = 2;
 //        one message every 3 s per device, one photo every 30 s; chat_bans blocks a device;
 //        chat.hidden hides one (and its photo).
 //   GET  /chat/img?id=<n>  -> the JPEG stored as chat_images.id = n
+//   GET  /chat also takes &from=<oldest id shown>&device=<id> and then returns
+//        reactions: [{ message, emoji, n }] and mine: [{ message, emoji }] for those messages.
+//   POST /chat/react {"device":..,"id":<message>,"emoji":..} -> { ok }  one reaction per device and
+//        message (Facebook style); the same emoji again, or "", takes it back.
+//   POST /chat may carry "file" (base64, at most 1 MB) and "file_name"; one file a minute per
+//        device; game files (.cpk .xex .iso ...) are refused.
+//   GET  /chat/file?id=<n> -> the file, as a download named as it was sent
 //   POST /ping {"id":..}   -> { online }  the app sends this every minute while it is open
 //        (launcher or in a match); online = devices heard from in the last 2 minutes.
 //        GET /chat also returns online.
 const ONLINE_WINDOW = 120000;
 const MAX_IMAGE = 300 * 1024;
 const IMAGE_EVERY = 30000;
+const MAX_FILE = 1024 * 1024;
+const FILE_EVERY = 60000;
+const EMOJI = ["👍", "❤️", "😂", "😮", "😢", "😡"];
+const REFUSED_FILES = /\.(cpk|xex|iso|god|xcp|bin|img|dat|zip|rar|7z|ipa|apk)$/i;
+
+const CHAT_COLUMNS = "c.id AS id, c.name AS name, c.text AS text, c.at AS at, c.image AS image, " +
+  "c.file AS file, f.name AS file_name, f.size AS file_size FROM chat c LEFT JOIN chat_files f ON f.id = c.file";
 
 async function readChat(db, url) {
   const after = Math.max(0, parseInt(url.searchParams.get("after") || "0", 10) || 0);
   const rows = after
-    ? await db.prepare("SELECT id, name, text, at, image FROM chat WHERE id > ? AND hidden = 0 ORDER BY id LIMIT 100").bind(after).all()
-    : await db.prepare("SELECT * FROM (SELECT id, name, text, at, image FROM chat WHERE hidden = 0 ORDER BY id DESC LIMIT 60) ORDER BY id").all();
-  return json({ messages: rows.results, online: await online(db) });
+    ? await db.prepare("SELECT " + CHAT_COLUMNS + " WHERE c.id > ? AND c.hidden = 0 ORDER BY c.id LIMIT 100").bind(after).all()
+    : await db.prepare("SELECT * FROM (SELECT " + CHAT_COLUMNS + " WHERE c.hidden = 0 ORDER BY c.id DESC LIMIT 60) ORDER BY id").all();
+  const body = { messages: rows.results, online: await online(db) };
+  // Reactions for every message the phone shows (from its oldest one), refreshed each poll.
+  const from = Math.max(0, parseInt(url.searchParams.get("from") || "0", 10) || 0);
+  if (from) {
+    const device = (url.searchParams.get("device") || "").toLowerCase();
+    const [all, mine] = await db.batch([
+      db.prepare("SELECT message, emoji, COUNT(*) AS n FROM chat_reactions WHERE message >= ? GROUP BY message, emoji").bind(from),
+      db.prepare("SELECT message, emoji FROM chat_reactions WHERE message >= ? AND device = ?").bind(from, ID.test(device) ? device : "-"),
+    ]);
+    body.reactions = all.results;
+    body.mine = mine.results;
+  }
+  return json(body);
+}
+
+async function react(db, body) {
+  const device = typeof body.device === "string" ? body.device.toLowerCase() : "";
+  const id = Number.isInteger(body.id) ? body.id : parseInt(body.id, 10) || 0;
+  const emoji = typeof body.emoji === "string" ? body.emoji : "";
+  if (!ID.test(device) || id <= 0 || (emoji && !EMOJI.includes(emoji))) return json({ ok: false, reason: "bad" }, 400);
+  if (await db.prepare("SELECT 1 AS y FROM chat_bans WHERE device = ?").bind(device).first())
+    return json({ ok: false, reason: "banned" });
+  const had = await db.prepare("SELECT emoji FROM chat_reactions WHERE message = ? AND device = ?").bind(id, device).first();
+  if (!emoji || (had && had.emoji === emoji)) {
+    await db.prepare("DELETE FROM chat_reactions WHERE message = ? AND device = ?").bind(id, device).run();
+  } else {
+    await db.prepare("INSERT INTO chat_reactions (message, device, emoji, at) VALUES (?, ?, ?, ?) " +
+      "ON CONFLICT(message, device) DO UPDATE SET emoji = excluded.emoji, at = excluded.at").bind(id, device, emoji, Date.now()).run();
+  }
+  return json({ ok: true });
+}
+
+async function readFile(db, url) {
+  const id = parseInt(url.searchParams.get("id") || "0", 10) || 0;
+  const row = id && await db.prepare(
+    "SELECT f.data AS data, f.name AS name FROM chat_files f JOIN chat c ON c.file = f.id WHERE f.id = ? AND c.hidden = 0").bind(id).first();
+  if (!row || !row.data) return json({ error: "not found" }, 404);
+  return new Response(new Uint8Array(row.data), {
+    headers: { "content-type": "application/octet-stream",
+               "content-disposition": "attachment; filename*=UTF-8''" + encodeURIComponent(row.name || "file"),
+               "cache-control": "public, max-age=31536000, immutable" },
+  });
+}
+
+function decodeFile(b64) {
+  if (typeof b64 !== "string" || !b64) return null;
+  if (b64.length > Math.ceil(MAX_FILE / 3) * 4 + 8) return "big";
+  let bin;
+  try { bin = atob(b64); } catch { return "bad"; }
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes.length ? bytes : "bad";
 }
 
 async function online(db) {
@@ -74,7 +139,12 @@ async function postChat(db, body) {
   const image = decodeImage(body.image);
   if (image === "big") return json({ ok: false, reason: "big" }, 413);
   if (image === "bad") return json({ ok: false, reason: "bad" }, 400);
-  if (!ID.test(device) || name.length < 2 || (!text && !image)) return json({ ok: false, reason: "bad" }, 400);
+  const file = decodeFile(body.file);
+  const fileName = typeof body.file_name === "string" ? body.file_name.replace(/[\\/\u0000-\u001f]/g, "_").slice(0, 80) : "";
+  if (file === "big") return json({ ok: false, reason: "big_file" }, 413);
+  if (file === "bad") return json({ ok: false, reason: "bad" }, 400);
+  if (file && (!fileName || REFUSED_FILES.test(fileName))) return json({ ok: false, reason: "file_type" });
+  if (!ID.test(device) || name.length < 2 || (!text && !image && !file)) return json({ ok: false, reason: "bad" }, 400);
   if (await db.prepare("SELECT 1 AS y FROM chat_bans WHERE device = ?").bind(device).first())
     return json({ ok: false, reason: "banned" });
   const now = Date.now();
@@ -87,8 +157,15 @@ async function postChat(db, body) {
     const r = await db.prepare("INSERT INTO chat_images (data, at) VALUES (?, ?)").bind(image, now).run();
     imageId = r.meta.last_row_id;
   }
-  await db.prepare("INSERT INTO chat (device, name, text, at, hidden, image) VALUES (?, ?, ?, ?, 0, ?)")
-    .bind(device, name, text, now, imageId).run();
+  let fileId = null;
+  if (file) {
+    const lf = await db.prepare("SELECT MAX(at) AS t FROM chat WHERE device = ? AND file IS NOT NULL").bind(device).first();
+    if (lf && lf.t && now - lf.t < FILE_EVERY) return json({ ok: false, reason: "slow_file" });
+    const r = await db.prepare("INSERT INTO chat_files (name, size, data, at) VALUES (?, ?, ?, ?)").bind(fileName, file.length, file, now).run();
+    fileId = r.meta.last_row_id;
+  }
+  await db.prepare("INSERT INTO chat (device, name, text, at, hidden, image, file) VALUES (?, ?, ?, ?, 0, ?, ?)")
+    .bind(device, name, text, now, imageId, fileId).run();
   return json({ ok: true });
 }
 
@@ -137,6 +214,9 @@ export default {
     try {
       if (request.method === "GET" && pathname === "/stats") return json(await stats(env.DB));
       if (request.method === "GET" && pathname === "/chat/img") return await readImage(env.DB, new URL(request.url));
+      if (request.method === "GET" && pathname === "/chat/file") return await readFile(env.DB, new URL(request.url));
+      if (request.method === "POST" && pathname === "/chat/react")
+        return await react(env.DB, await request.json().catch(() => ({})));
       if (request.method === "GET" && pathname === "/chat") return await readChat(env.DB, new URL(request.url));
       if (request.method === "POST" && pathname === "/chat")
         return await postChat(env.DB, await request.json().catch(() => ({})));

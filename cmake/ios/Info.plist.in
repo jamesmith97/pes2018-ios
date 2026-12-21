@@ -54,6 +54,7 @@
     </array>
     <!-- Files exposes Documents as On My iPhone/PES2018; game files live in its Game folder. -->
     <key>UIFileSharingEnabled</key><true/>
+    <key>UIBackgroundModes</key><array><string>fetch</string></array>
     <key>LSSupportsOpeningDocumentsInPlace</key><true/>
     <key>GCSupportsControllerUserInteraction</key><true/>
     <key>GCSupportedGameControllers</key>

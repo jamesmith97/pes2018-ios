@@ -4,7 +4,22 @@
 #import <UIKit/UIKit.h>
 
 @interface PESChatViewController : UIViewController <UITableViewDataSource, UITableViewDelegate, UITextFieldDelegate,
-                                                 UIImagePickerControllerDelegate, UINavigationControllerDelegate>
+                                                 UIImagePickerControllerDelegate, UINavigationControllerDelegate,
+                                                 UIDocumentPickerDelegate>
 // The worker's address without a trailing slash, and this device's id (32 hex).
 - (instancetype)initWithServer:(NSString*)server device:(NSString*)device;
 @end
+
+// Chat notifications. Sideloaded apps can't get real push (that needs a paid
+// Apple account and the same signature on every phone), so:
+//  - in a match the app keeps checking and shows a banner on top of the game;
+//  - in the background iOS wakes the app now and then (background fetch, iOS
+//    picks when) and new messages become local notifications.
+// Turned off with the 🔔 in the chat window (NSUserDefaults chat_notify_off).
+bool PESChatNotifyOn();
+void PESChatAskNotifyPermission();
+// Fetches messages newer than the last one notified (chat_notified) from
+// NSUserDefaults stats_url and posts them as local notifications.
+void PESChatBackgroundCheck(void (^done)(BOOL newData));
+// Messages newer than chat_notified, not the player's own; marks them notified.
+NSArray<NSDictionary*>* PESChatTakeUnnotified(NSArray* list);

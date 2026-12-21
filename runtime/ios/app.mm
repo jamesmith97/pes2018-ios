@@ -1626,6 +1626,7 @@ static NSDictionary* PESFetchRanking(NSString* server)
     bool _chatDragging;
     UILabel* _chatBadge;       // red count of unread chat messages on the 💬
     UILabel* _chatToast;       // the newest unread message, shown for a few seconds
+    UILabel* _chatBanner;      // the same over the game during a match
     NSTimer* _chatTimer;       // checks the chat every 20 s while the launcher shows
     bool _chatChecking;
     UILabel* _playersLabel;    // how many devices have opened the app
@@ -4830,8 +4831,11 @@ static NSString* PESSizeText(unsigned long long n)
 // the newest one in a toast. The player's own messages don't count.
 - (void)checkChat
 {
-    if (_chatChecking || !_launcher || _launcher.hidden || self.presentedViewController ||
+    if (_chatChecking || !_launcher || self.presentedViewController ||
         UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+    // In a match the 💬 is hidden: new messages show as a banner over the game instead.
+    const BOOL inMatch = _launcher.hidden;
+    if (inMatch && !(g_started.load() && PESChatNotifyOn())) return;
     NSString* server = _statsURL.length ? _statsURL : [NSUserDefaults.standardUserDefaults stringForKey:@"stats_url"];
     if (!server.length) return;
     NSUserDefaults* ud = NSUserDefaults.standardUserDefaults;
@@ -4851,6 +4855,11 @@ static NSString* PESSizeText(unsigned long long n)
             s->_chatChecking = false;
             NSArray* list = [obj isKindOfClass:NSDictionary.class] ? obj[@"messages"] : nil;
             if (![list isKindOfClass:NSArray.class] || !list.count) return;
+            NSArray<NSDictionary*>* fresh = PESChatTakeUnnotified(list);   // so the background doesn't repeat them
+            if (inMatch) {
+                if (fresh.count) [s showChatBanner:fresh.lastObject count:fresh.count];
+                return;
+            }
             long long newest = seen;
             NSDictionary* last = nil;
             NSInteger unread = 0;
@@ -4870,6 +4879,44 @@ static NSString* PESSizeText(unsigned long long n)
             [s showChatUnread:unread newest:last];
         });
     }] resume];
+}
+
+// A banner at the top of the game for chat messages that arrive during a match.
+// It takes no touches, so the controls under it keep working.
+- (void)showChatBanner:(NSDictionary*)m count:(NSUInteger)count
+{
+    if (!_chatBanner) {
+        _chatBanner = [UILabel new];
+        _chatBanner.backgroundColor = [UIColor colorWithRed:0.07 green:0.09 blue:0.08 alpha:0.9];
+        _chatBanner.textColor = UIColor.whiteColor;
+        _chatBanner.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+        _chatBanner.layer.borderWidth = 1;
+        _chatBanner.layer.borderColor = PESLime().CGColor;
+        _chatBanner.layer.cornerRadius = 14;
+        _chatBanner.clipsToBounds = YES;
+        _chatBanner.lineBreakMode = NSLineBreakByTruncatingTail;
+        _chatBanner.userInteractionEnabled = NO;
+        _chatBanner.alpha = 0;
+    }
+    if (_chatBanner.superview != self.view) [self.view addSubview:_chatBanner];
+    NSString* name = [m[@"name"] isKindOfClass:NSString.class] ? m[@"name"] : @"";
+    NSString* text = [m[@"text"] isKindOfClass:NSString.class] ? m[@"text"] : @"";
+    if (!text.length && [m[@"image"] isKindOfClass:NSNumber.class]) text = @"📷 ส่งรูป";
+    if (!text.length && [m[@"file"] isKindOfClass:NSNumber.class]) text = @"📎 ส่งไฟล์";
+    NSString* more = count > 1 ? [NSString stringWithFormat:@"  (+%lu)", (unsigned long)(count - 1)] : @"";
+    _chatBanner.text = [NSString stringWithFormat:@"   💬 %@: %@%@   ", name, text, more];
+    const CGRect b = self.view.bounds;
+    const CGFloat maxW = MIN(b.size.width * 0.6, 460.0);
+    const CGFloat w = MIN(maxW, [_chatBanner sizeThatFits:CGSizeMake(maxW, 30)].width), h = 30.0;
+    _chatBanner.frame = CGRectMake((b.size.width - w) / 2.0, self.view.safeAreaInsets.top + 6.0, w, h);
+    [self.view bringSubviewToFront:_chatBanner];
+    [_chatBanner.layer removeAllAnimations];
+    _chatBanner.transform = CGAffineTransformMakeTranslation(0, -20);
+    [UIView animateWithDuration:0.25 animations:^{
+        self->_chatBanner.alpha = 1;
+        self->_chatBanner.transform = CGAffineTransformIdentity;
+    }];
+    [UIView animateWithDuration:0.4 delay:4.5 options:0 animations:^{ self->_chatBanner.alpha = 0; } completion:nil];
 }
 
 - (void)showChatUnread:(NSInteger)unread newest:(NSDictionary*)m
@@ -5694,6 +5741,11 @@ static NSString* PESSizeText(unsigned long long n)
     MakeFolder(g_gameFolder);
     android::SetPaths(paths);
 
+    // Chat notifications while the app is in the background (chat.h).
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    [application setMinimumBackgroundFetchInterval:UIApplicationBackgroundFetchIntervalMinimum];
+#pragma clang diagnostic pop
     android::OpenLogFile((g_logsFolder + "/pes18.log").c_str());
     android::CaptureStandardStreams();
     LOGI("ios: documents %s", paths.external.c_str());
@@ -5865,6 +5917,16 @@ handleEventsForBackgroundURLSession:(NSString *)identifier
 // Into the background: pause at once whatever the leave path above chose,
 // and let the batch the GPU thread is in finish, so nothing is sent to the GPU
 // once the app is in the background (iOS takes the device away for that).
+// Background fetch: iOS wakes the app now and then (it picks when) to look
+// for chat messages, which become local notifications (chat.mm).
+- (void)application:(UIApplication*)application
+    performFetchWithCompletionHandler:(void (^)(UIBackgroundFetchResult))completionHandler
+{
+    PESChatBackgroundCheck(^(BOOL newData) {
+        completionHandler(newData ? UIBackgroundFetchResultNewData : UIBackgroundFetchResultNoData);
+    });
+}
+
 - (void)applicationDidEnterBackground:(UIApplication*)application
 {
     ios::detail::SetPaused(true);
