@@ -382,6 +382,41 @@ namespace
             p.Str("announce_info_list"); p.Arr(0);
             p.Str("annnounce_info_list_num"); p.Int(0);
         }
+        else if (msgid == "CMD_GET_PLAYERLIST" || msgid == "CMD_CREATE_PLAYER")
+        {
+            // The ACCOUNT server's player of this console. An empty list sent the
+            // title round CREATE_PLAYER -> GET_PLAYERLIST forever, so always
+            // answer one player, named as the title last asked to create it.
+            // Item types (parser near 8380EC6C): pid, date, point, match_num,
+            // rating ints (pid positive only); name and division strings.
+            static std::string playerName = "PES Player";
+            if (msgid == "CMD_CREATE_PLAYER")
+            {
+                const Value* name = message.Get("name");
+                if (name && name->kind == Value::Str && !name->s.empty()) playerName = name->s;
+                p.Map(3);
+                p.Str("msgid"); p.Str(msgid);
+                p.Str("rqid"); p.Int(rqid);
+                p.Str("result"); p.Str("NOERR");
+            }
+            else
+            {
+                p.Map(5);
+                p.Str("msgid"); p.Str(msgid);
+                p.Str("rqid"); p.Int(rqid);
+                p.Str("result"); p.Str("NOERR");
+                p.Str("player_count"); p.Int(1);
+                p.Str("player_data"); p.Arr(1);
+                p.Map(7);
+                p.Str("pid"); p.Int(1);
+                p.Str("date"); p.Int(int64_t(std::time(nullptr)));
+                p.Str("point"); p.Int(0);
+                p.Str("name"); p.Str(playerName);
+                p.Str("match_num"); p.Int(0);
+                p.Str("division"); p.Str("1");
+                p.Str("rating"); p.Int(0);
+            }
+        }
         else if (msgid == "CMD_GET_SVRTIME")
         {
             // date: an unsigned integer, taken as seconds since 1970.
