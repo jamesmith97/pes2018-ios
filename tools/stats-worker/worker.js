@@ -25,6 +25,13 @@ const DEFAULT_MAX_DEVICES = 2;
 //   POST /ping {"id":..}   -> { online }  the app sends this every minute while it is open
 //        (launcher or in a match); online = devices heard from in the last 2 minutes.
 //        GET /chat also returns online.
+//   Dev (owner) mode: the Worker secret ADMIN_KEY (Settings > Variables, type Secret) is the
+//   password. A POST /chat whose "admin" matches it is marked dev (red name in the app), and
+//   nobody else may post under a dev's name.
+//   POST /chat/admin {"admin":..,"action":"check"|"hide"|"ban"|"unban_all"|"clear","id"?:<message>}
+//        hide = delete one message; ban = block its sender's device and delete all their messages;
+//        clear = delete every message. GET /chat returns hidden: [ids] (from &from=) so phones
+//        that already show a deleted message drop it.
 const ONLINE_WINDOW = 120000;
 const MAX_IMAGE = 300 * 1024;
 const IMAGE_EVERY = 30000;
@@ -33,7 +40,7 @@ const FILE_EVERY = 60000;
 const EMOJI = ["👍", "❤️", "😂", "😮", "😢", "😡"];
 const REFUSED_FILES = /\.(cpk|xex|iso|god|xcp|bin|img|dat|zip|rar|7z|ipa|apk)$/i;
 
-const CHAT_COLUMNS = "c.id AS id, c.name AS name, c.text AS text, c.at AS at, c.image AS image, " +
+const CHAT_COLUMNS = "c.id AS id, c.name AS name, c.text AS text, c.at AS at, c.image AS image, c.dev AS dev, " +
   "c.file AS file, f.name AS file_name, f.size AS file_size FROM chat c LEFT JOIN chat_files f ON f.id = c.file";
 
 async function readChat(db, url) {
@@ -46,12 +53,14 @@ async function readChat(db, url) {
   const from = Math.max(0, parseInt(url.searchParams.get("from") || "0", 10) || 0);
   if (from) {
     const device = (url.searchParams.get("device") || "").toLowerCase();
-    const [all, mine] = await db.batch([
+    const [all, mine, hidden] = await db.batch([
       db.prepare("SELECT message, emoji, COUNT(*) AS n FROM chat_reactions WHERE message >= ? GROUP BY message, emoji").bind(from),
       db.prepare("SELECT message, emoji FROM chat_reactions WHERE message >= ? AND device = ?").bind(from, ID.test(device) ? device : "-"),
+      db.prepare("SELECT id FROM chat WHERE id >= ? AND hidden = 1 ORDER BY id DESC LIMIT 300").bind(from),
     ]);
     body.reactions = all.results;
     body.mine = mine.results;
+    body.hidden = hidden.results.map((r) => r.id);
   }
   return json(body);
 }
@@ -132,7 +141,44 @@ function decodeImage(b64) {
   return bytes;
 }
 
-async function postChat(db, body) {
+function isAdmin(env, body) {
+  const key = typeof body.admin === "string" ? body.admin : "";
+  const want = typeof env.ADMIN_KEY === "string" ? env.ADMIN_KEY : "";
+  if (want.length < 8 || key.length !== want.length) return false;
+  let diff = 0;
+  for (let i = 0; i < want.length; i++) diff |= want.charCodeAt(i) ^ key.charCodeAt(i);
+  return diff === 0;
+}
+
+async function admin(db, env, body) {
+  if (!isAdmin(env, body)) return json({ ok: false, reason: "denied" }, 403);
+  const id = parseInt(body.id, 10) || 0;
+  switch (body.action) {
+    case "check":
+      return json({ ok: true });
+    case "hide":
+      await db.prepare("UPDATE chat SET hidden = 1 WHERE id = ?").bind(id).run();
+      return json({ ok: true });
+    case "ban": {
+      const m = await db.prepare("SELECT device, dev FROM chat WHERE id = ?").bind(id).first();
+      if (!m || m.dev) return json({ ok: false, reason: "bad" }, 400);
+      await db.batch([
+        db.prepare("INSERT OR IGNORE INTO chat_bans (device) VALUES (?)").bind(m.device),
+        db.prepare("UPDATE chat SET hidden = 1 WHERE device = ?").bind(m.device),
+      ]);
+      return json({ ok: true });
+    }
+    case "unban_all":
+      await db.prepare("DELETE FROM chat_bans").run();
+      return json({ ok: true });
+    case "clear":
+      await db.prepare("UPDATE chat SET hidden = 1 WHERE hidden = 0").run();
+      return json({ ok: true });
+  }
+  return json({ ok: false, reason: "bad" }, 400);
+}
+
+async function postChat(db, body, env) {
   const device = typeof body.device === "string" ? body.device.toLowerCase() : "";
   const name = typeof body.name === "string" ? body.name.trim().slice(0, 20) : "";
   const text = typeof body.text === "string" ? body.text.trim().slice(0, 200) : "";
@@ -145,8 +191,12 @@ async function postChat(db, body) {
   if (file === "bad") return json({ ok: false, reason: "bad" }, 400);
   if (file && (!fileName || REFUSED_FILES.test(fileName))) return json({ ok: false, reason: "file_type" });
   if (!ID.test(device) || name.length < 2 || (!text && !image && !file)) return json({ ok: false, reason: "bad" }, 400);
-  if (await db.prepare("SELECT 1 AS y FROM chat_bans WHERE device = ?").bind(device).first())
+  const dev = isAdmin(env, body) ? 1 : 0;
+  if (!dev && await db.prepare("SELECT 1 AS y FROM chat_bans WHERE device = ?").bind(device).first())
     return json({ ok: false, reason: "banned" });
+  // Only the dev may use a name the dev has used.
+  if (!dev && await db.prepare("SELECT 1 AS y FROM chat WHERE dev = 1 AND lower(name) = lower(?) LIMIT 1").bind(name).first())
+    return json({ ok: false, reason: "name_taken" });
   const now = Date.now();
   const last = await db.prepare("SELECT MAX(at) AS t FROM chat WHERE device = ?").bind(device).first();
   if (last && last.t && now - last.t < 3000) return json({ ok: false, reason: "slow" });
@@ -164,8 +214,8 @@ async function postChat(db, body) {
     const r = await db.prepare("INSERT INTO chat_files (name, size, data, at) VALUES (?, ?, ?, ?)").bind(fileName, file.length, file, now).run();
     fileId = r.meta.last_row_id;
   }
-  await db.prepare("INSERT INTO chat (device, name, text, at, hidden, image, file) VALUES (?, ?, ?, ?, 0, ?, ?)")
-    .bind(device, name, text, now, imageId, fileId).run();
+  await db.prepare("INSERT INTO chat (device, name, text, at, hidden, image, file, dev) VALUES (?, ?, ?, ?, 0, ?, ?, ?)")
+    .bind(device, name, text, now, imageId, fileId, dev).run();
   return json({ ok: true });
 }
 
@@ -219,7 +269,9 @@ export default {
         return await react(env.DB, await request.json().catch(() => ({})));
       if (request.method === "GET" && pathname === "/chat") return await readChat(env.DB, new URL(request.url));
       if (request.method === "POST" && pathname === "/chat")
-        return await postChat(env.DB, await request.json().catch(() => ({})));
+        return await postChat(env.DB, await request.json().catch(() => ({})), env);
+      if (request.method === "POST" && pathname === "/chat/admin")
+        return await admin(env.DB, env, await request.json().catch(() => ({})));
       if (request.method === "POST" && pathname === "/ping")
         return await ping(env.DB, await request.json().catch(() => ({})));
       if (request.method === "POST" && pathname === "/key")

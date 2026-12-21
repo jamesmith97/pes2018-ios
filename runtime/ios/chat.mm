@@ -7,6 +7,9 @@
 //   POST /chat/react { device, id, emoji } -> one reaction per device and message, Facebook style
 //   POST /chat { ..., file, file_name } -> a file of at most 1 MB; GET /chat/file?id=<n> fetches it
 // A long press on a message opens the emoji bar with "copy" (and "save photo" / "open file").
+// Dev mode: a long press on the title asks for the worker's ADMIN_KEY (kept on this phone only).
+// Then this phone's messages show a red name with DEV, and the long-press menu can delete a
+// message, ban its sender or clear the chat (POST /chat/admin).
 // The list is polled every 4 s while the room is open. Nicknames are the player's
 // own choice, kept on the phone; the worker keeps the device id only to block
 // a spammer (chat_bans) and to hold each device to one message every 3 s.
@@ -17,6 +20,8 @@ namespace
 {
     UIColor* Lime() { return [UIColor colorWithRed:0.776 green:1.0 blue:0.239 alpha:1]; }
     NSString* const kNameKey = @"chat_name";
+    NSString* const kAdminKey = @"chat_admin_key";
+    UIColor* DevRed() { return [UIColor colorWithRed:1.0 green:0.27 blue:0.27 alpha:1]; }
     NSArray<NSString*>* Emoji() { return @[ @"👍", @"❤️", @"😂", @"😮", @"😢", @"😡" ]; }
     const NSUInteger kMaxFile = 1024 * 1024;
 
@@ -118,6 +123,8 @@ namespace
     title.text = @"💬 แชทผู้เล่น";
     title.textColor = UIColor.whiteColor;
     title.font = [UIFont systemFontOfSize:17 weight:UIFontWeightBold];
+    title.userInteractionEnabled = YES;
+    [title addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(titlePressed:)]];
     [card addSubview:title];
 
     _online = [UILabel new];
@@ -360,6 +367,16 @@ namespace
                 s->_reactions = all;
                 s->_mine = mine;
             }
+            if ([obj[@"hidden"] isKindOfClass:NSArray.class] && [obj[@"hidden"] count]) {
+                NSSet* gone = [NSSet setWithArray:[obj[@"hidden"] valueForKey:@"longLongValue"]];
+                NSIndexSet* drop = [s->_messages indexesOfObjectsPassingTest:^BOOL(NSDictionary* m, NSUInteger i, BOOL* stop) {
+                    return [gone containsObject:@([m[@"id"] longLongValue])];
+                }];
+                if (drop.count) {
+                    [s->_messages removeObjectsAtIndexes:drop];
+                    reactionsChanged = YES;
+                }
+            }
             if (reactionsChanged && !list.count) [s->_table reloadData];
             if (list.count) {
                 [s->_table reloadData];
@@ -436,6 +453,12 @@ namespace
     req.HTTPMethod = @"POST";
     req.timeoutInterval = (body[@"image"] || body[@"file"]) ? 40 : 8;
     [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    NSString* adminKey = [NSUserDefaults.standardUserDefaults stringForKey:kAdminKey];
+    if (adminKey.length) {
+        NSMutableDictionary* withKey = [body mutableCopy];
+        withKey[@"admin"] = adminKey;
+        body = withKey;
+    }
     req.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
     __weak PESChatViewController* weakSelf = self;
     [[NSURLSession.sharedSession dataTaskWithRequest:req completionHandler:^(NSData* data, NSURLResponse*, NSError* error) {
@@ -456,6 +479,7 @@ namespace
             else if ([reason isEqual:@"file_type"]) s->_note.text = @"ส่งไฟล์ชนิดนี้ไม่ได้ (ไฟล์เกม/ไฟล์บีบอัด)";
             else if ([reason isEqual:@"slow_file"]) s->_note.text = @"ส่งไฟล์ได้นาทีละ 1 ไฟล์ รอสักครู่นะครับ";
             else if ([reason isEqual:@"banned"]) s->_note.text = @"เครื่องนี้ถูกปิดการส่งข้อความ";
+            else if ([reason isEqual:@"name_taken"]) s->_note.text = @"ชื่อนี้เป็นของผู้พัฒนา กด \"เปลี่ยนชื่อ\" แล้วใช้ชื่ออื่นนะครับ";
             else s->_note.text = @"ส่งไม่สำเร็จ ลองใหม่อีกครั้ง";
         });
     }] resume];
@@ -473,8 +497,14 @@ namespace
     NSDateFormatter* f = [NSDateFormatter new];
     f.dateFormat = @"HH:mm";
     NSString* time = [f stringFromDate:[NSDate dateWithTimeIntervalSince1970:[m[@"at"] doubleValue] / 1000.0]];
+    const BOOL dev = [m[@"dev"] isKindOfClass:NSNumber.class] && [m[@"dev"] boolValue];
     NSMutableAttributedString* s = [[NSMutableAttributedString alloc] initWithString:[NSString stringWithFormat:@"%@  ", name]
-        attributes:@{NSForegroundColorAttributeName: Lime(), NSFontAttributeName: [UIFont systemFontOfSize:14 weight:UIFontWeightBold]}];
+        attributes:@{NSForegroundColorAttributeName: dev ? DevRed() : Lime(), NSFontAttributeName: [UIFont systemFontOfSize:14 weight:UIFontWeightBold]}];
+    if (dev)
+        [s appendAttributedString:[[NSAttributedString alloc] initWithString:@" DEV " attributes:@{
+            NSForegroundColorAttributeName: UIColor.whiteColor, NSBackgroundColorAttributeName: DevRed(),
+            NSFontAttributeName: [UIFont systemFontOfSize:10 weight:UIFontWeightHeavy]}]];
+    if (dev) [s appendAttributedString:[[NSAttributedString alloc] initWithString:@"  "]];
     [s appendAttributedString:[[NSAttributedString alloc] initWithString:[NSString stringWithFormat:@"%@\n", time]
         attributes:@{NSForegroundColorAttributeName: [UIColor colorWithWhite:1 alpha:0.4], NSFontAttributeName: [UIFont systemFontOfSize:11]}]];
     NSDictionary* body = @{NSForegroundColorAttributeName: UIColor.whiteColor, NSFontAttributeName: [UIFont systemFontOfSize:15]};
@@ -562,6 +592,99 @@ namespace
     vc.modalPresentationStyle = UIModalPresentationOverFullScreen;
     vc.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
     [self presentViewController:vc animated:YES completion:nil];
+}
+
+// ---- dev mode -------------------------------------------------------------------
+- (void)titlePressed:(UILongPressGestureRecognizer*)g
+{
+    if (g.state != UIGestureRecognizerStateBegan || self.presentedViewController) return;
+    NSUserDefaults* ud = NSUserDefaults.standardUserDefaults;
+    if ([ud stringForKey:kAdminKey].length) {
+        UIAlertController* a = [UIAlertController alertControllerWithTitle:@"โหมด dev" message:nil
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+        [a addAction:[UIAlertAction actionWithTitle:@"🧹 ล้างแชททั้งหมด" style:UIAlertActionStyleDestructive handler:^(UIAlertAction*) {
+            UIAlertController* sure = [UIAlertController alertControllerWithTitle:@"ล้างแชททั้งหมด?"
+                message:@"ข้อความทุกข้อความจะหายจากทุกเครื่อง" preferredStyle:UIAlertControllerStyleAlert];
+            [sure addAction:[UIAlertAction actionWithTitle:@"ล้างเลย" style:UIAlertActionStyleDestructive handler:^(UIAlertAction*) {
+                [self admin:@{@"action": @"clear"} done:@"ล้างแชทแล้ว"];
+            }]];
+            [sure addAction:[UIAlertAction actionWithTitle:@"ยกเลิก" style:UIAlertActionStyleCancel handler:nil]];
+            [self presentViewController:sure animated:YES completion:nil];
+        }]];
+        [a addAction:[UIAlertAction actionWithTitle:@"ยกเลิกแบนทุกคน" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+            [self admin:@{@"action": @"unban_all"} done:@"ยกเลิกแบนทุกคนแล้ว"];
+        }]];
+        [a addAction:[UIAlertAction actionWithTitle:@"ออกจากโหมด dev" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+            [ud removeObjectForKey:kAdminKey];
+            self->_note.text = @"ออกจากโหมด dev แล้ว";
+        }]];
+        [a addAction:[UIAlertAction actionWithTitle:@"ปิด" style:UIAlertActionStyleCancel handler:nil]];
+        [self presentViewController:a animated:YES completion:nil];
+        return;
+    }
+    UIAlertController* a = [UIAlertController alertControllerWithTitle:@"โหมด dev" message:@"ใส่รหัส ADMIN_KEY"
+                                                        preferredStyle:UIAlertControllerStyleAlert];
+    [a addTextFieldWithConfigurationHandler:^(UITextField* f) { f.secureTextEntry = YES; }];
+    [a addAction:[UIAlertAction actionWithTitle:@"ยกเลิก" style:UIAlertActionStyleCancel handler:nil]];
+    __weak UIAlertController* weakAlert = a;
+    [a addAction:[UIAlertAction actionWithTitle:@"เข้า" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+        NSString* key = weakAlert.textFields.firstObject.text ?: @"";
+        [self admin:@{@"action": @"check", @"admin": key} done:nil];
+    }]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+
+// Sends one dev action. "check" stores the key when the worker accepts it.
+- (void)admin:(NSDictionary*)action done:(NSString*)doneText
+{
+    NSMutableDictionary* body = [action mutableCopy];
+    if (!body[@"admin"]) body[@"admin"] = [NSUserDefaults.standardUserDefaults stringForKey:kAdminKey] ?: @"";
+    NSMutableURLRequest* req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:[_server stringByAppendingString:@"/chat/admin"]]];
+    req.HTTPMethod = @"POST";
+    req.timeoutInterval = 10;
+    [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    req.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
+    const BOOL check = [action[@"action"] isEqual:@"check"];
+    __weak PESChatViewController* weakSelf = self;
+    [[NSURLSession.sharedSession dataTaskWithRequest:req completionHandler:^(NSData* data, NSURLResponse* resp, NSError* error) {
+        id obj = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+        const BOOL ok = [obj isKindOfClass:NSDictionary.class] && [obj[@"ok"] boolValue];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            PESChatViewController* s = weakSelf;
+            if (!s) return;
+            if (check) {
+                if (ok) [NSUserDefaults.standardUserDefaults setObject:body[@"admin"] forKey:kAdminKey];
+                s->_note.text = ok ? @"เข้าโหมด dev แล้ว · ข้อความใหม่ของคุณจะเป็นชื่อสีแดง"
+                                   : (error ? @"เชื่อมต่อไม่ได้ ลองใหม่" : @"รหัสไม่ถูกต้อง");
+                return;
+            }
+            if (!ok) { s->_note.text = error ? @"เชื่อมต่อไม่ได้ ลองใหม่" : @"ทำไม่สำเร็จ (รหัส dev อาจเปลี่ยน)"; return; }
+            s->_note.text = doneText ?: @"เรียบร้อย";
+            [s load];
+        });
+    }] resume];
+}
+
+- (void)adminHideTapped:(UIButton*)b
+{
+    NSDictionary* m = [self messageForTag:b.tag];
+    [self closeMenu];
+    if (m) [self admin:@{@"action": @"hide", @"id": m[@"id"] ?: @0} done:@"ลบข้อความแล้ว"];
+}
+
+- (void)adminBanTapped:(UIButton*)b
+{
+    NSDictionary* m = [self messageForTag:b.tag];
+    [self closeMenu];
+    if (!m) return;
+    NSString* name = [m[@"name"] isKindOfClass:NSString.class] ? m[@"name"] : @"";
+    UIAlertController* sure = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"แบน %@?", name]
+        message:@"เครื่องนี้จะส่งข้อความไม่ได้อีก และข้อความทั้งหมดของเขาจะหายไป" preferredStyle:UIAlertControllerStyleAlert];
+    [sure addAction:[UIAlertAction actionWithTitle:@"แบน" style:UIAlertActionStyleDestructive handler:^(UIAlertAction*) {
+        [self admin:@{@"action": @"ban", @"id": m[@"id"] ?: @0} done:[NSString stringWithFormat:@"แบน %@ แล้ว", name]];
+    }]];
+    [sure addAction:[UIAlertAction actionWithTitle:@"ยกเลิก" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:sure animated:YES completion:nil];
 }
 
 // ---- notifications ----------------------------------------------------------------
@@ -694,6 +817,16 @@ namespace
         [actions addObject:[self menuButton:@"💾 บันทึกรูป" action:@selector(saveImageTapped:) row:ip.row]];
     if ([m[@"file"] isKindOfClass:NSNumber.class] && [m[@"file"] longLongValue] > 0)
         [actions addObject:[self menuButton:@"📎 เปิดไฟล์" action:@selector(openFileTapped:) row:ip.row]];
+    if ([NSUserDefaults.standardUserDefaults stringForKey:kAdminKey].length) {
+        UIButton* del = [self menuButton:@"🗑 ลบข้อความนี้" action:@selector(adminHideTapped:) row:ip.row];
+        [del setTitleColor:DevRed() forState:UIControlStateNormal];
+        [actions addObject:del];
+        if (!([m[@"dev"] isKindOfClass:NSNumber.class] && [m[@"dev"] boolValue])) {
+            UIButton* ban = [self menuButton:@"⛔ แบนคนนี้ + ลบข้อความทั้งหมดของเขา" action:@selector(adminBanTapped:) row:ip.row];
+            [ban setTitleColor:DevRed() forState:UIControlStateNormal];
+            [actions addObject:ban];
+        }
+    }
     UIStackView* menu = [[UIStackView alloc] initWithArrangedSubviews:[@[ pill ] arrayByAddingObjectsFromArray:actions]];
     menu.axis = UILayoutConstraintAxisVertical;
     menu.alignment = UIStackViewAlignmentCenter;

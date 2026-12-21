@@ -50,5 +50,6 @@ Run the `chat` / `chat_bans` lines of `schema.sql` in the D1 Console and deploy
   CREATE TABLE IF NOT EXISTS chat_files (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, size INTEGER, data BLOB, at INTEGER);
   ```
   To remove a file: `DELETE FROM chat_files WHERE id = N;`. Free-tier D1 holds 5 GB, so files are cheap but do clear old ones now and then: `DELETE FROM chat_files WHERE at < (strftime('%s','now') - 30*86400) * 1000;`
+- Dev mode (build 93): set a Worker secret named `ADMIN_KEY` (Workers > your worker > Settings > Variables and Secrets > Add, type Secret, at least 8 characters; never put it in git). In the app, long-press the chat title and type it. That phone's messages then show a red name with a DEV tag, nobody else can post under that name, and the long-press menu can delete a message, ban its sender (also deletes all their messages) or clear the whole chat. Run once on an existing database: `ALTER TABLE chat ADD COLUMN dev INTEGER DEFAULT 0;`
 - Online count: the app posts `/ping` every minute while open; the chat title shows how many installs pinged in the last 2 minutes. Needs `CREATE TABLE IF NOT EXISTS presence (id TEXT PRIMARY KEY, at INTEGER);`
 - Delete the photos of hidden messages (frees space): `DELETE FROM chat_images WHERE id IN (SELECT image FROM chat WHERE hidden = 1 AND image IS NOT NULL);`
