@@ -415,6 +415,21 @@ GUEST_HOOK(82DEAA58)
     GUEST_ORIG(82DEAA58)(ctx, base);
 }
 
+// Live Update (LiveDataSetFlow.cpp, step function sub_83A12680, state at
+// +0x64): state 1 sends CmdGetLivedataList, an HTTP fetch from the "pes_web"
+// title server the stand-in doesn't serve, so it failed at line 358 ("ไม่สามารถ
+// นำข้อมูล Live Update ไปใช้ได้") and the login into myClub with it. In probe
+// mode skip the fetch: go straight to state 28, the flow's normal finish.
+GUEST_HOOK(83A12680)
+{
+    if (kernel::OnlineProbe() && uint32_t(*GuestPtr<be32>(ctx.r3.u32 + 0x64)) == 1)
+    {
+        kernel::ProbeLog("login: Live Update list skipped (no pes_web server)");
+        *GuestPtr<be32>(ctx.r3.u32 + 0x64) = 0x1C;
+    }
+    GUEST_ORIG(83A12680)(ctx, base);
+}
+
 #define PES18_LOGIN_TASK(addr, name) GUEST_HOOK(addr) { LoginTask(name); GUEST_ORIG(addr)(ctx, base); }
 PES18_LOGIN_TASK(82DEC540, "ConnectGate")
 PES18_LOGIN_TASK(82DEBF10, "GetCommonInformation")
