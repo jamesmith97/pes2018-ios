@@ -257,6 +257,8 @@ bool vk::renderer::Initialise()
             // = 1920 <= the 2048 target cap).
             asked = std::clamp(asked, 0.5, 1.5);
             g.sceneScale = float(std::round(asked * 16.0) / 16.0);
+            g.shadowScale = env::Number("PES17_SHADOW_SCALE", 1) >= 2 ? 2.0f : 1.0f;
+            if (g.shadowScale > 1.0f) LOGI("renderer: the shadow map is drawn at %gx", g.shadowScale);
             if (g.sceneScale != 1.0f)
                 LOGI("renderer: the scene is drawn at %.4g of 1280x720 (%ux%u)", g.sceneScale,
                      HostOf(1280, g.sceneScale), HostOf(720, g.sceneScale));

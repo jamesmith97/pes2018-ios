@@ -53,6 +53,7 @@ namespace
 #include "ffx/guest_output_triangle_strip_rect_vs.h"
 #include "ffx/guest_output_ffx_fsr_easu_ps.h"
 #include "ffx/guest_output_ffx_fsr_rcas_ps.h"
+#include "ffx/fxaa_ps.h"
     }
 
     constexpr uint32_t kSlots = 2;                       // the presenter's frames in flight
@@ -61,6 +62,7 @@ namespace
     struct Rect { float x, y, width, height; };          // the vertex shader's push constants, in NDC
     struct Easu { float ratio[2]; float inputSizeInv[2]; };
     struct Rcas { int32_t outputOffset[2]; float sharpness; };
+    struct Fxaa { float rcpSource[2]; float rcpOutput[2]; };
 
     struct Image
     {
@@ -86,6 +88,13 @@ namespace
         VkRenderPass easuPass = VK_NULL_HANDLE, rcasPass = VK_NULL_HANDLE;
         VkShaderModule vs = VK_NULL_HANDLE, easuPs = VK_NULL_HANDLE, rcasPs = VK_NULL_HANDLE;
         VkPipeline easuPipeline = VK_NULL_HANDLE, rcasPipeline = VK_NULL_HANDLE;
+        // PES17_FXAA: edge smoothing on the finished frame. With FSR it takes EASU's place (it
+        // draws at the window's size, reading the frame through the linear sampler) and RCAS
+        // sharpens after it; alone it draws straight into the image the presenter copies.
+        bool fsr = false, fxaa = false;
+        VkShaderModule fxaaPs = VK_NULL_HANDLE;
+        VkPipelineLayout fxaaLayout = VK_NULL_HANDLE;
+        VkPipeline fxaaPipeline = VK_NULL_HANDLE;
         Slot slots[kSlots];
         uint32_t width = 0, height = 0;                  // the size the slots' images were made for
         std::map<VkImage, VkImageView> sourceViews;      // the renderer's present images, viewed once
@@ -212,6 +221,11 @@ namespace
     bool Setup(VkDevice device)
     {
         g.tried = true;
+        {
+            const char* mode = std::getenv("PES17_UPSCALER");
+            g.fsr = mode && std::strcmp(mode, "fsr") == 0;
+            g.fxaa = env::Flag("PES17_FXAA");
+        }
         const double stops = std::getenv("PES17_FSR_SHARPNESS") ? std::atof(std::getenv("PES17_FSR_SHARPNESS")) : 0.2;
         g.sharpness = std::exp2f(-float(stops));          // FsrRcasCon's const0.x
 
@@ -262,7 +276,22 @@ namespace
         g.easuPipeline = Pipeline(device, g.easuPs, g.easuLayout, g.easuPass);
         g.rcasPipeline = Pipeline(device, g.rcasPs, g.rcasLayout, g.rcasPass);
         if (!g.easuPipeline || !g.rcasPipeline) return false;
-        LOGI("upscaler: FSR 1 (EASU + RCAS, sharpness %.2f stops) for the window", stops);
+        if (g.fxaa)
+        {
+            g.fxaaPs = Module(device, shaders::fxaa_ps, sizeof(shaders::fxaa_ps));
+            if (g.fxaaPs) g.fxaaLayout = Layout(device, sizeof(Fxaa));
+            // Built against EASU's pass; RCAS's is compatible (one attachment, same format).
+            if (g.fxaaLayout) g.fxaaPipeline = Pipeline(device, g.fxaaPs, g.fxaaLayout, g.easuPass);
+            if (!g.fxaaPipeline)
+            {
+                LOGW("upscaler: FXAA could not be set up; carrying on without it");
+                g.fxaa = false;
+                if (!g.fsr) return false;
+            }
+        }
+        LOGI("upscaler: %s%s%s for the window", g.fxaa ? "FXAA" : "", g.fxaa && g.fsr ? " + " : "",
+             g.fsr ? (g.fxaa ? "FSR 1 RCAS" : "FSR 1 (EASU + RCAS)") : "");
+        if (g.fsr) LOGI("upscaler: RCAS sharpness %.2f stops", stops);
         return true;
     }
 
@@ -379,7 +408,7 @@ bool vk::upscale::Enabled()
     // on and leaves it unset when it is off (nativeSetOption unsets an empty value), so unset is off.
     static const bool wanted = [] {
         const char* mode = std::getenv("PES17_UPSCALER");
-        return mode && std::strcmp(mode, "fsr") == 0;
+        return (mode && std::strcmp(mode, "fsr") == 0) || env::Flag("PES17_FXAA");
     }();
     if (g.tried && !g.ready) return false;
 #ifdef PES17_ANDROID
@@ -425,11 +454,21 @@ VkImage vk::upscale::Record(VkDevice device, VkPhysicalDevice physical, VkComman
                       VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
                       VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
 
-    const Easu easu{ { float(sourceWidth) / float(width), float(sourceHeight) / float(height) },
-                     { 1.0f / float(sourceWidth), 1.0f / float(sourceHeight) } };
-    Draw(commands, g.easuPass, s.easu.framebuffer, g.easuPipeline, g.easuLayout, s.sourceSet, &easu, sizeof(easu));
-    const Rcas rcas{ { 0, 0 }, g.sharpness };
-    Draw(commands, g.rcasPass, s.rcas.framebuffer, g.rcasPipeline, g.rcasLayout, s.easuSet, &rcas, sizeof(rcas));
+    const Fxaa fxaa{ { 1.0f / float(sourceWidth), 1.0f / float(sourceHeight) },
+                     { 1.0f / float(width), 1.0f / float(height) } };
+    if (g.fxaa && !g.fsr)
+        Draw(commands, g.rcasPass, s.rcas.framebuffer, g.fxaaPipeline, g.fxaaLayout, s.sourceSet, &fxaa, sizeof(fxaa));
+    else
+    {
+        const Easu easu{ { float(sourceWidth) / float(width), float(sourceHeight) / float(height) },
+                         { 1.0f / float(sourceWidth), 1.0f / float(sourceHeight) } };
+        if (g.fxaa)
+            Draw(commands, g.easuPass, s.easu.framebuffer, g.fxaaPipeline, g.fxaaLayout, s.sourceSet, &fxaa, sizeof(fxaa));
+        else
+            Draw(commands, g.easuPass, s.easu.framebuffer, g.easuPipeline, g.easuLayout, s.sourceSet, &easu, sizeof(easu));
+        const Rcas rcas{ { 0, 0 }, g.sharpness };
+        Draw(commands, g.rcasPass, s.rcas.framebuffer, g.rcasPipeline, g.rcasLayout, s.easuSet, &rcas, sizeof(rcas));
+    }
 
     vk::util::Barrier(commands, source, VK_IMAGE_ASPECT_COLOR_BIT,
                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
@@ -445,11 +484,13 @@ void vk::upscale::Destroy(VkDevice device)
     g.sourceViews.clear();
     if (g.easuPipeline) vkDestroyPipeline(device, g.easuPipeline, nullptr);
     if (g.rcasPipeline) vkDestroyPipeline(device, g.rcasPipeline, nullptr);
+    if (g.fxaaPipeline) vkDestroyPipeline(device, g.fxaaPipeline, nullptr);
+    if (g.fxaaLayout) vkDestroyPipelineLayout(device, g.fxaaLayout, nullptr);
     if (g.easuLayout) vkDestroyPipelineLayout(device, g.easuLayout, nullptr);
     if (g.rcasLayout) vkDestroyPipelineLayout(device, g.rcasLayout, nullptr);
     if (g.easuPass) vkDestroyRenderPass(device, g.easuPass, nullptr);
     if (g.rcasPass) vkDestroyRenderPass(device, g.rcasPass, nullptr);
-    for (VkShaderModule m : { g.vs, g.easuPs, g.rcasPs }) if (m) vkDestroyShaderModule(device, m, nullptr);
+    for (VkShaderModule m : { g.vs, g.easuPs, g.rcasPs, g.fxaaPs }) if (m) vkDestroyShaderModule(device, m, nullptr);
     if (g.pool) vkDestroyDescriptorPool(device, g.pool, nullptr);
     if (g.setLayout) vkDestroyDescriptorSetLayout(device, g.setLayout, nullptr);
     if (g.sampler) vkDestroySampler(device, g.sampler, nullptr);

@@ -278,6 +278,11 @@ namespace vk::renderer::detail
         // smaller each way and everything that reads them follows; the present
         // stretches the frame back. Only with scale 1.
         float sceneScale = 1.0f;
+        // PES17_SHADOW_SCALE (1 or 2): the sun's shadow map (a 1040x1024 surface the title
+        // resolves to a 1024x1024 depth texture) drawn this much finer each way, for sharper
+        // shadow edges. Its copy is read by normalised coordinates, so nothing else changes.
+        // Kept at 2 so it is never mistaken for the scene scale (at most 1.5).
+        float shadowScale = 1.0f;
         // PES17_DYNAMIC_SCALE (dynamic_scale.h): the scene scale moved while the match
         // runs, from the passes' GPU time and the phone's thermal status. sceneScale
         // above is then where it stands now and the player's own is the controller's
@@ -643,6 +648,14 @@ namespace vk::renderer::detail
     inline float SceneScaleFor(uint32_t width)
     {
         return (g.scale == 1 && width >= 1152) ? g.sceneScale : 1.0f;
+    }
+
+    // The scale a surface of the title's size is drawn at: the scene's, or the shadow map's.
+    inline float TargetScaleFor(uint32_t width, uint32_t height)
+    {
+        if (g.scale == 1 && g.shadowScale > 1.0f && width >= 1000 && width < 1152 && height >= 1000 && height <= 1100)
+            return g.shadowScale;
+        return SceneScaleFor(width);
     }
 
     inline uint32_t FindMemory(uint32_t allowed, VkMemoryPropertyFlags want)

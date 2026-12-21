@@ -818,7 +818,12 @@ namespace
         // is up to twice the texel fetches on the slanted pitch and stands.
         static const float anisoCap = float(std::max<uint64_t>(1, env::Number("PES17_MAX_ANISO", 16)));
         const uint32_t aniso = (key >> 21) & 7;
-        const float maxAniso = std::min({ float(1u << (std::max(aniso, 1u) - 1)), vk::pipeline::MaxAnisotropy(), anisoCap });
+        // PES17_FORCE_ANISO=1 (the launcher's sharper distant textures): the title asks for 2:1
+        // on the pitch and the kits, which leaves them blurred a few metres from the camera; a
+        // texture that asks for any filtering at all is given the cap instead.
+        static const bool forceAniso = env::Flag("PES17_FORCE_ANISO");
+        const float asked = forceAniso && aniso >= 2 ? anisoCap : float(1u << (std::max(aniso, 1u) - 1));
+        const float maxAniso = std::min({ asked, vk::pipeline::MaxAnisotropy(), anisoCap });
         if (aniso >= 2 && aniso <= 5 && maxAniso > 1.0f)
         {
             info.anisotropyEnable = VK_TRUE;

@@ -425,6 +425,7 @@ namespace
         const char* optionalKeys[] = { "PES17_UPSCALER", "PES17_SCALE", "PES17_FPS_LIMIT",
                                          "PES17_DYNAMIC_SCALE", "PES17_HEAT_SCALE", "PES17_LOAD_SCALE", "PES17_SCENE_SCALE", "PES17_NO_CROWD",
                                          "PES17_NO_MSAA", "PES17_MSAA", "PES17_BC_ASTC",
+                                         "PES17_FXAA", "PES17_SHADOW_SCALE", "PES17_FORCE_ANISO", "PES17_LOD_BIAS",
                                          "PES17_TEXTURE_STORE", "PES17_TEXTURE_STORE_MB", "PES17_ASPECT", "PES17_FRAMEGEN",
                                          "PES18_ONLINE_PROBE", "PES18_ONLINE_SERVER" };
         for (const char* key : optionalKeys) unsetenv(key);
@@ -444,6 +445,7 @@ namespace
                                @"hud_scale": @"0.75", @"hud_alpha": @"0.7",
                                @"opacity": @"0.8", @"set_piece_button": @YES, @"pause_on_leave": @YES,
                                @"finder": @NO, @"auto_labels": @YES, @"dynamic_res": @NO, @"crowd": @YES, @"launcher_music": @YES, @"quality_preset": @"medium",
+                               @"fxaa": @NO, @"shadow_quality": @"normal", @"texture_detail": @"normal",
                                @"ring_always": @YES, @"stick_fixed": @NO, @"my_team": @"home", @"button_type": @"type1" }];
 
         // Individual Settings.bundle controls are authoritative. Do not apply a
@@ -467,6 +469,13 @@ namespace
         else if ([resolution isEqualToString:@"sharp"])
         {
             setenv("PES17_SCENE_SCALE", "1", 0);
+            setenv("PES17_UPSCALER", "fsr", 0);
+        }
+        else if ([resolution isEqualToString:@"ss125"])
+        {
+            // Supersampling: the scene drawn at 1.25x (1600x900) and taken to the
+            // screen by FSR. Between Sharp and 1080p for heat.
+            setenv("PES17_SCENE_SCALE", "1.25", 0);
             setenv("PES17_UPSCALER", "fsr", 0);
         }
         else if (heavy1080)
@@ -561,6 +570,19 @@ namespace
         NSString* aa = [d stringForKey:@"aa_level"] ?: ([d boolForKey:@"msaa"] ? @"on" : @"off");
         setenv("PES17_NO_MSAA", [aa isEqualToString:@"off"] ? "1" : "0", 0);
         if ([aa isEqualToString:@"4"]) setenv("PES17_MSAA", "4", 0);
+        // FXAA on the finished frame, with or without the MSAA above (upscaler.cpp).
+        if ([d boolForKey:@"fxaa"]) setenv("PES17_FXAA", "1", 0);
+        // Sharper shadows: the sun's shadow map drawn at 2x each way (renderer_state.h).
+        NSString* shadowQuality = [d stringForKey:@"shadow_quality"] ?: @"normal";
+        if ([shadowQuality isEqualToString:@"sharp"]) setenv("PES17_SHADOW_SCALE", "2", 0);
+        // Sharper distant textures: full anisotropic filtering where the title asks
+        // for 2:1, and the mip level moved towards the sharper ones.
+        NSString* textureDetail = [d stringForKey:@"texture_detail"] ?: @"normal";
+        if (![textureDetail isEqualToString:@"normal"])
+        {
+            setenv("PES17_FORCE_ANISO", "1", 0);
+            setenv("PES17_LOD_BIAS", [textureDetail isEqualToString:@"ultra"] ? "-0.6" : "-0.3", 0);
+        }
         // Online test: report Live sign-in and log the title's server calls (kernel/net_probe.cpp).
         if ([d boolForKey:@"online_probe"]) setenv("PES18_ONLINE_PROBE", "1", 0);
         // The shared server from updates.json; without one the app answers itself (gate_server.cpp).
@@ -625,14 +647,15 @@ namespace
             LOGI("ios: fair thermal state at launch; monitoring live thermal status");
         LOGI("ios: settings: resolution %s, widescreen %s (aspect %s), frame rate %s, compressed textures %d, "
              "anti-aliasing %s, dynamic resolution %d, crowd %d, filtering %sx, sharpness %s, colour %s, brightness %s, ball %s, "
-             "manual pass %d, full pad %d",
+             "manual pass %d, full pad %d, fxaa %d, shadows %s, distant textures %s",
              resolution.UTF8String, [d boolForKey:@"widescreen"] ? "on" : "off",
              std::getenv("PES17_ASPECT") ?: "-", rate.UTF8String, int([d boolForKey:@"astc"]),
              aa.UTF8String, int([d boolForKey:@"dynamic_res"]), int([d boolForKey:@"crowd"]),
              std::getenv("PES17_MAX_ANISO") ?: "-",
              std::getenv("PES17_FSR_SHARPNESS") ?: "-", colour.UTF8String, brightness.UTF8String,
              std::getenv("PES17_BALL_SCALE") ?: "-",
-             int([d boolForKey:@"manual_pass"]), int([d boolForKey:@"full_pad"]));
+             int([d boolForKey:@"manual_pass"]), int([d boolForKey:@"full_pad"]), int([d boolForKey:@"fxaa"]),
+             shadowQuality.UTF8String, textureDetail.UTF8String);
     }
 
     // ---- save backups ------------------------------------------------------------
@@ -2295,7 +2318,7 @@ static void PESStyleClose(UIButton* b)
     BOOL hasSaves = [[fm contentsOfDirectoryAtPath:[docs stringByAppendingPathComponent:@"saves"] error:nil] count] > 0;
     NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
     NSString* res = [d stringForKey:@"resolution"] ?: @"native";
-    NSString* resName = [res isEqualToString:@"sharp"] ? @"Sharp 720p+FSR" : [res isEqualToString:@"performance"] ? @"ประหยัด 540p" : @"Native 720p";
+    NSString* resName = [res isEqualToString:@"sharp"] ? @"Sharp 720p+FSR" : [res isEqualToString:@"ss125"] ? @"SS 900p+FSR" : [res isEqualToString:@"fsr1080"] ? @"Sharp 1080p+FSR" : [res isEqualToString:@"performance"] ? @"ประหยัด 540p" : @"Native 720p";
     NSString* rate = [d stringForKey:@"framerate"] ?: @"60";
     const BOOL pad = GCController.controllers.count > 0;
     const BOOL hasKey = PESHasValidKey(nil, nil);
@@ -3727,6 +3750,7 @@ static NSString* PESSizeText(unsigned long long n)
                 @{@"title":@"ประหยัด · 960 × 540", @"value":@"performance"},
                 @{@"title":@"Native · 1280 × 720", @"value":@"native"},
                 @{@"title":@"Sharp · 720p + FSR", @"value":@"sharp"},
+                @{@"title":@"Supersampling 1.25× · 900p + FSR", @"value":@"ss125"},
                 @{@"title":@"Sharp · 1080p + FSR", @"value":@"fsr1080"}]},
             @{@"key":@"widescreen", @"title":@"อัตราส่วนเต็มจอ", @"options":@[
                 @{@"title":@"เปิด", @"value":@YES}, @{@"title":@"ปิด", @"value":@NO}]}
@@ -3737,6 +3761,13 @@ static NSString* PESSizeText(unsigned long long n)
             @{@"key":@"aa_level", @"title":@"Anti-aliasing", @"options":@[
                 @{@"title":@"ปิด", @"value":@"off"}, @{@"title":@"2×", @"value":@"on"},
                 @{@"title":@"4×", @"value":@"4"}]},
+            @{@"key":@"fxaa", @"title":@"FXAA ลบขอบหยักเพิ่ม (ใช้คู่กับ 4× ได้)", @"options":@[
+                @{@"title":@"เปิด", @"value":@YES}, @{@"title":@"ปิด", @"value":@NO}]},
+            @{@"key":@"shadow_quality", @"title":@"คุณภาพเงา", @"options":@[
+                @{@"title":@"ปกติ", @"value":@"normal"}, @{@"title":@"คมพิเศษ · กินแรงขึ้น", @"value":@"sharp"}]},
+            @{@"key":@"texture_detail", @"title":@"พื้นผิวระยะไกล", @"options":@[
+                @{@"title":@"ปกติ", @"value":@"normal"}, @{@"title":@"คมขึ้น", @"value":@"sharp"},
+                @{@"title":@"คมมาก", @"value":@"ultra"}]},
             @{@"key":@"dynamic_res", @"title":@"ปรับความละเอียดอัตโนมัติ", @"options":@[
                 @{@"title":@"เปิด", @"value":@YES}, @{@"title":@"ปิด", @"value":@NO}]},
             @{@"key":@"crowd", @"title":@"ผู้ชมในสนาม", @"options":@[
@@ -3974,6 +4005,7 @@ static NSString* PESSizeText(unsigned long long n)
                 @{@"title":@"ประหยัด · 960 × 540", @"value":@"performance"},
                 @{@"title":@"Native · 1280 × 720", @"value":@"native"},
                 @{@"title":@"Sharp · 720p + FSR", @"value":@"sharp"},
+                @{@"title":@"Supersampling 1.25× · 900p + FSR", @"value":@"ss125"},
                 @{@"title":@"Sharp · 1080p + FSR", @"value":@"fsr1080"}]},
             @{@"key":@"widescreen", @"title":@"อัตราส่วนเต็มจอ", @"options":@[
                 @{@"title":@"เปิด", @"value":@YES}, @{@"title":@"ปิด", @"value":@NO}]}
@@ -3984,6 +4016,13 @@ static NSString* PESSizeText(unsigned long long n)
             @{@"key":@"aa_level", @"title":@"Anti-aliasing", @"options":@[
                 @{@"title":@"ปิด", @"value":@"off"}, @{@"title":@"2×", @"value":@"on"},
                 @{@"title":@"4×", @"value":@"4"}]},
+            @{@"key":@"fxaa", @"title":@"FXAA ลบขอบหยักเพิ่ม (ใช้คู่กับ 4× ได้)", @"options":@[
+                @{@"title":@"เปิด", @"value":@YES}, @{@"title":@"ปิด", @"value":@NO}]},
+            @{@"key":@"shadow_quality", @"title":@"คุณภาพเงา", @"options":@[
+                @{@"title":@"ปกติ", @"value":@"normal"}, @{@"title":@"คมพิเศษ · กินแรงขึ้น", @"value":@"sharp"}]},
+            @{@"key":@"texture_detail", @"title":@"พื้นผิวระยะไกล", @"options":@[
+                @{@"title":@"ปกติ", @"value":@"normal"}, @{@"title":@"คมขึ้น", @"value":@"sharp"},
+                @{@"title":@"คมมาก", @"value":@"ultra"}]},
             @{@"key":@"dynamic_res", @"title":@"ปรับความละเอียดอัตโนมัติ", @"options":@[
                 @{@"title":@"เปิด", @"value":@YES}, @{@"title":@"ปิด", @"value":@NO}]},
             @{@"key":@"crowd", @"title":@"ผู้ชมในสนาม", @"options":@[
@@ -4143,7 +4182,8 @@ static NSString* PESSizeText(unsigned long long n)
     NSUserDefaults* defaults = NSUserDefaults.standardUserDefaults;
     [defaults setObject:value forKey:key];
     NSSet<NSString*>* profileKeys = [NSSet setWithArray:@[
-        @"resolution", @"aa_level", @"dynamic_res", @"crowd", @"aniso", @"astc", @"framerate"
+        @"resolution", @"aa_level", @"dynamic_res", @"crowd", @"aniso", @"astc", @"framerate",
+        @"fxaa", @"shadow_quality", @"texture_detail"
     ]];
     if ([profileKeys containsObject:key]) [defaults setObject:@"custom" forKey:@"quality_preset"];
     ApplyUserSettings();

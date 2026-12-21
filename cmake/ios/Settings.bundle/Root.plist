@@ -24,6 +24,7 @@
 				<string>Performance</string>
 				<string>Native (720p)</string>
 				<string>Sharp (720p + FSR)</string>
+				<string>Supersampling (900p + FSR)</string>
 				<string>Sharp (1080p + FSR)</string>
 			</array>
 			<key>Type</key>
@@ -33,6 +34,7 @@
 				<string>performance</string>
 				<string>native</string>
 				<string>sharp</string>
+				<string>ss125</string>
 				<string>fsr1080</string>
 			</array>
 		</dict>

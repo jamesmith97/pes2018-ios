@@ -501,7 +501,7 @@ namespace vk::renderer::detail
         target.depth = key.depth;
         target.width = width;
         target.height = height;
-        target.scale = SceneScaleFor(width);
+        target.scale = TargetScaleFor(width, height);
         target.format = VkFormat(key.format);
         target.guestFormat = guestFormat;
         target.samples = HostSamples(key.samples);

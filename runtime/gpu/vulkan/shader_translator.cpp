@@ -4,6 +4,7 @@
 #include "xenos_ucode.h"
 
 #include <algorithm>
+#include "../../env.h"
 #include <array>
 #include <cstdio>
 #include <cmath>
@@ -1671,6 +1672,12 @@ namespace
             lod = Emit(Op::FAdd, m_float, { Emit(Op::Load, m_float, { m_lod }), lod });
         if (op.LodBias())
             lod = Emit(Op::FAdd, m_float, { lod, m_module.ConstantF(float(op.LodBias()) / 16.0f) });
+        // PES17_LOD_BIAS (-1 to 0, the launcher's sharper distant textures): a pixel shader's
+        // own level choice is moved towards the sharper levels. Metal samplers have no bias
+        // of their own, so it is added here, to the bias the sample already carries.
+        static const float extraBias = float(std::clamp(env::Real("PES17_LOD_BIAS", 0.0), -1.0, 0.0));
+        if (computed && extraBias != 0.0f)
+            lod = Emit(Op::FAdd, m_float, { lod, m_module.ConstantF(extraBias) });
         Id sampled = computed
             ? Emit(Op::ImageSampleImplicitLod, m_float4,
                    { sampler, coordinates, kImageOperandBias, lod })
