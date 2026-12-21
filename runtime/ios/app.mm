@@ -449,7 +449,7 @@ namespace
                                @"hud_scale": @"0.75", @"hud_alpha": @"0.7",
                                @"opacity": @"0.8", @"set_piece_button": @YES, @"pause_on_leave": @YES,
                                @"finder": @NO, @"auto_labels": @YES, @"dynamic_res": @NO, @"crowd": @YES, @"launcher_music": @YES, @"quality_preset": @"medium",
-                               @"fxaa": @NO, @"shadow_quality": @"normal", @"texture_detail": @"normal",
+                               @"fxaa": @NO, @"chat_match_banner": @YES, @"shadow_quality": @"normal", @"texture_detail": @"normal",
                                @"ring_always": @YES, @"stick_fixed": @NO, @"my_team": @"home", @"button_type": @"type1" }];
 
         // Individual Settings.bundle controls are authoritative. Do not apply a
@@ -4044,6 +4044,8 @@ static NSString* PESSizeText(unsigned long long n)
                 @{@"title":@"Supersampling 1.25× · 900p + FSR", @"value":@"ss125"},
                 @{@"title":@"Sharp · 1080p + FSR", @"value":@"fsr1080"}]},
             @{@"key":@"widescreen", @"title":@"อัตราส่วนเต็มจอ", @"options":@[
+                @{@"title":@"เปิด", @"value":@YES}, @{@"title":@"ปิด", @"value":@NO}]},
+            @{@"key":@"chat_match_banner", @"title":@"แจ้งเตือนแชทระหว่างเตะ", @"options":@[
                 @{@"title":@"เปิด", @"value":@YES}, @{@"title":@"ปิด", @"value":@NO}]}
         ];
     } else if ([category isEqualToString:@"graphics"]) {
@@ -4299,6 +4301,8 @@ static NSString* PESSizeText(unsigned long long n)
                 @{@"title":@"Supersampling 1.25× · 900p + FSR", @"value":@"ss125"},
                 @{@"title":@"Sharp · 1080p + FSR", @"value":@"fsr1080"}]},
             @{@"key":@"widescreen", @"title":@"อัตราส่วนเต็มจอ", @"options":@[
+                @{@"title":@"เปิด", @"value":@YES}, @{@"title":@"ปิด", @"value":@NO}]},
+            @{@"key":@"chat_match_banner", @"title":@"แจ้งเตือนแชทระหว่างเตะ", @"options":@[
                 @{@"title":@"เปิด", @"value":@YES}, @{@"title":@"ปิด", @"value":@NO}]}
         ];
     } else if ([category isEqualToString:@"graphics"]) {
@@ -4835,7 +4839,8 @@ static NSString* PESSizeText(unsigned long long n)
         UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
     // In a match the 💬 is hidden: new messages show as a banner over the game instead.
     const BOOL inMatch = _launcher.hidden;
-    if (inMatch && !(g_started.load() && PESChatNotifyOn())) return;
+    if (inMatch && !(g_started.load() && PESChatNotifyOn() &&
+                     [NSUserDefaults.standardUserDefaults boolForKey:@"chat_match_banner"])) return;
     NSString* server = _statsURL.length ? _statsURL : [NSUserDefaults.standardUserDefaults stringForKey:@"stats_url"];
     if (!server.length) return;
     NSUserDefaults* ud = NSUserDefaults.standardUserDefaults;
