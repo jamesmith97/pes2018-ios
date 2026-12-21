@@ -275,7 +275,11 @@ bool vk::renderer::Initialise()
             {
                 const uint32_t limit = frame_rate::Limit();
                 const double period = 1000.0 / double(limit ? std::min(limit, 240u) : 60u);
-                g.dynScale.Configure(int(std::lround(g.sceneScale * 16.0f)), 8, period * 0.78);
+                // The floor is 960x540 when the player chose 720p or more: half of 720p
+                // (640x360) read as a blurred picture in players' screenshots (build 98, 1080p
+                // mode on an A16 sat at 0.5-0.75 for most of a match).
+                const int ceiling = int(std::lround(g.sceneScale * 16.0f));
+                g.dynScale.Configure(ceiling, ceiling >= 16 ? 12 : 8, period * 0.78);
                 g.dynScale.SetRules(g.heatScale, g.loadScale);
                 g.dynScale.SetThermal(g.thermalStatus.load());
                 LOGI("renderer: the scene scale moves with %s%s%s: %u/16 to %u/16, passes under %.1f ms",

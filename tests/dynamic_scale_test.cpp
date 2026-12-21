@@ -190,8 +190,8 @@ namespace
     void Bounds()
     {
         Controller c;
-        c.Configure(20, 2, 13.0);
-        Check(c.Ceiling() == 16, "the ceiling is at most 1280x720");
+        c.Configure(30, 2, 13.0);
+        Check(c.Ceiling() == 24, "the ceiling is at most 1920x1080");
         Check(c.Floor() == 4, "the floor is at least 4 sixteenths");
         c.Configure(10, 12, 13.0);
         Check(c.Ceiling() == 12 && c.Floor() == 12, "a ceiling under the floor is the floor");

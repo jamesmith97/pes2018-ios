@@ -40,7 +40,9 @@ namespace vk::dynscale
         void Configure(int ceiling, int floor, double budgetMs)
         {
             floor_ = std::clamp(floor, 4, 16);
-            ceiling_ = std::clamp(ceiling, floor_, 16);
+            // Up to 24 (1.5, 1920x1080): capping at 16 made the 1080p mode drop to 720p as soon
+            // as the scaler started, and never come back above it.
+            ceiling_ = std::clamp(ceiling, floor_, 24);
             budget_ = std::max(budgetMs, 1.0);
             current_ = ceiling_;
             ResetWindow();
