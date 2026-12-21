@@ -38,6 +38,7 @@
 #import "remote_image.h"
 #import "license.h"
 #import "chat.h"
+#import "lang.h"
 #import "donate.h"
 
 #include <filesystem>
@@ -184,7 +185,7 @@ namespace
         // main queue so the launcher can update its visible status/progress bar.
         const double fraction = total
             ? std::max(0.0, std::min(1.0, double(done) / double(total))) : -1.0;
-        NSString *message = [NSString stringWithUTF8String:text] ?: @"กำลังติดตั้งไฟล์ ISO…";
+        NSString *message = [NSString stringWithUTF8String:text] ?: PESTr(@"กำลังติดตั้งไฟล์ ISO…");
         dispatch_async(dispatch_get_main_queue(), ^{
             [NSNotificationCenter.defaultCenter postNotificationName:@"PESInstallProgressDidChange"
                 object:nil userInfo:@{@"text": message, @"fraction": @(fraction)}];
@@ -427,7 +428,7 @@ namespace
         NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
         // Clear optional switches so repeated launcher edits cannot leave stale runtime values.
         const char* optionalKeys[] = { "PES17_UPSCALER", "PES17_SCALE", "PES17_FPS_LIMIT",
-                                         "PES17_DYNAMIC_SCALE", "PES17_HEAT_SCALE", "PES17_LOAD_SCALE", "PES17_SCENE_SCALE", "PES17_NO_CROWD",
+                                         "PES17_DYNAMIC_SCALE", "PES17_HEAT_SCALE", "PES17_LOAD_SCALE", "PES17_SCENE_SCALE", "PES17_NO_CROWD", "PES17_CROWD_REDUCED",
                                          "PES17_NO_MSAA", "PES17_MSAA", "PES17_BC_ASTC",
                                          "PES17_FXAA", "PES17_SHADOW_SCALE", "PES17_FORCE_ANISO", "PES17_LOD_BIAS",
                                          "PES17_TEXTURE_STORE", "PES17_TEXTURE_STORE_MB", "PES17_ASPECT", "PES17_FRAMEGEN",
@@ -449,7 +450,7 @@ namespace
                                @"hud_scale": @"0.75", @"hud_alpha": @"0.7",
                                @"opacity": @"0.8", @"set_piece_button": @YES, @"pause_on_leave": @YES,
                                @"finder": @NO, @"auto_labels": @YES, @"dynamic_res": @NO, @"crowd": @YES, @"launcher_music": @YES, @"quality_preset": @"medium",
-                               @"fxaa": @NO, @"chat_match_banner": @YES, @"shadow_quality": @"normal", @"texture_detail": @"normal",
+                               @"fxaa": @NO, @"chat_match_banner": @YES, @"app_language": @"th", @"shadow_quality": @"normal", @"texture_detail": @"normal",
                                @"ring_always": @YES, @"stick_fixed": @NO, @"my_team": @"home", @"button_type": @"type1" }];
 
         // Individual Settings.bundle controls are authoritative. Do not apply a
@@ -602,7 +603,9 @@ namespace
         // thermal protection so the thermal toggle remains authoritative.
         if ([d boolForKey:@"dynamic_res"]) setenv("PES17_LOAD_SCALE", "1", 0);
         // Crowd: off saves the GPU (the stands stay, empty).
-        if (![d boolForKey:@"crowd"]) setenv("PES17_NO_CROWD", "1", 0);
+        // crowd: YES (full), "reduced" (about half the spectators) or NO.
+        if ([[d objectForKey:@"crowd"] isEqual:@"reduced"]) setenv("PES17_CROWD_REDUCED", "1", 0);
+        else if (![d boolForKey:@"crowd"]) setenv("PES17_NO_CROWD", "1", 0);
         setenv("PES17_MAX_ANISO", ([d stringForKey:@"aniso"] ?: @"16").UTF8String, 0);
         setenv("PES17_FSR_SHARPNESS", ([d stringForKey:@"fsr_sharpness"] ?: @"0.2").UTF8String, 0);
         NSString* colour = [d stringForKey:@"colour"] ?: @"natural";
@@ -845,12 +848,12 @@ static void PESStyleClose(UIButton* b)
     self.webView.backgroundColor = UIColor.blackColor;
     [root addSubview:self.webView];
     UIButton* close = [UIButton buttonWithType:UIButtonTypeSystem];
-    [close setTitle:@"ปิด" forState:UIControlStateNormal];
+    [close setTitle:PESTr(@"ปิด") forState:UIControlStateNormal];
     [close setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
     close.translatesAutoresizingMaskIntoConstraints = NO;
     [close addTarget:self action:@selector(closePopup) forControlEvents:UIControlEventTouchUpInside];
     self.hintLabel = [UILabel new];
-    self.hintLabel.text = @"เปิดหน้าดาวน์โหลดภายในแอป แล้วกดปุ่ม Download บนเว็บไซต์";
+    self.hintLabel.text = PESTr(@"เปิดหน้าดาวน์โหลดภายในแอป แล้วกดปุ่ม Download บนเว็บไซต์");
     self.hintLabel.textColor = UIColor.whiteColor;
     self.hintLabel.font = [UIFont systemFontOfSize:13];
     self.hintLabel.numberOfLines = 2;
@@ -925,7 +928,7 @@ static void PESStyleClose(UIButton* b)
         NSURL* directURL = response.URL;
         decisionHandler(WKNavigationResponsePolicyCancel);
         if (directURL && self.onDirectURL) {
-            self.hintLabel.text = @"พบลิงก์ไฟล์โดยตรงแล้ว กำลังเตรียม Session เพื่อดาวน์โหลด…";
+            self.hintLabel.text = PESTr(@"พบลิงก์ไฟล์โดยตรงแล้ว กำลังเตรียม Session เพื่อดาวน์โหลด…");
             [webView.configuration.websiteDataStore.httpCookieStore getAllCookies:^(NSArray<NSHTTPCookie *> *cookies) {
                 NSMutableArray<NSString *> *pairs = [NSMutableArray array];
                 NSString *host = directURL.host.lowercaseString ?: @"";
@@ -958,17 +961,17 @@ static void PESStyleClose(UIButton* b)
                 });
             }];
         } else {
-            self.hintLabel.text = @"เว็บไซต์ส่งไฟล์ที่ไม่รองรับ กรุณาลองปุ่มดาวน์โหลดบนหน้าเว็บอีกครั้ง";
+            self.hintLabel.text = PESTr(@"เว็บไซต์ส่งไฟล์ที่ไม่รองรับ กรุณาลองปุ่มดาวน์โหลดบนหน้าเว็บอีกครั้ง");
         }
         return;
     }
     decisionHandler(WKNavigationResponsePolicyAllow);
 }
 - (void)webView:(WKWebView*)webView didStartProvisionalNavigation:(WKNavigation*)navigation {
-    self.hintLabel.text = @"กำลังเปิดหน้าดาวน์โหลด…";
+    self.hintLabel.text = PESTr(@"กำลังเปิดหน้าดาวน์โหลด…");
 }
 - (void)webView:(WKWebView*)webView didFinishNavigation:(WKNavigation*)navigation {
-    self.hintLabel.text = @"กดปุ่ม Download บนเว็บไซต์เพื่อเริ่มดาวน์โหลด หากมีหน้าต่างยืนยันให้ดำเนินการภายในหน้านี้";
+    self.hintLabel.text = PESTr(@"กดปุ่ม Download บนเว็บไซต์เพื่อเริ่มดาวน์โหลด หากมีหน้าต่างยืนยันให้ดำเนินการภายในหน้านี้");
     // NSURLSession does not inherit WKWebView's default Safari user agent.
     // Capture it after the provider page loads so browser-gated CDNs receive
     // the same UA as the in-app page that initiated the download.
@@ -981,16 +984,16 @@ static void PESStyleClose(UIButton* b)
     LOGW("download page: load failed: %s %ld: %s", error.domain.UTF8String, (long)error.code,
          error.localizedDescription.UTF8String ?: "");
     if (error.code == NSURLErrorCancelled) return;
-    self.hintLabel.text = [NSString stringWithFormat:@"เปิดหน้าเว็บไม่สำเร็จ: %@ · ตรวจสอบอินเทอร์เน็ตแล้วลองใหม่", error.localizedDescription ?: @"ข้อผิดพลาดเครือข่าย"];
+    self.hintLabel.text = [NSString stringWithFormat:PESTr(@"เปิดหน้าเว็บไม่สำเร็จ: %@ · ตรวจสอบอินเทอร์เน็ตแล้วลองใหม่"), error.localizedDescription ?: PESTr(@"ข้อผิดพลาดเครือข่าย")];
 }
 - (void)webView:(WKWebView*)webView didFailNavigation:(WKNavigation*)navigation withError:(NSError*)error {
     LOGW("download page: load failed: %s %ld: %s", error.domain.UTF8String, (long)error.code,
          error.localizedDescription.UTF8String ?: "");
     if (error.code == NSURLErrorCancelled) return;
-    self.hintLabel.text = [NSString stringWithFormat:@"โหลดหน้าเว็บไม่สำเร็จ: %@", error.localizedDescription ?: @"ข้อผิดพลาดเครือข่าย"];
+    self.hintLabel.text = [NSString stringWithFormat:PESTr(@"โหลดหน้าเว็บไม่สำเร็จ: %@"), error.localizedDescription ?: PESTr(@"ข้อผิดพลาดเครือข่าย")];
 }
 - (void)webViewWebContentProcessDidTerminate:(WKWebView*)webView {
-    self.hintLabel.text = @"หน้าเว็บหยุดทำงาน กำลังโหลดใหม่…";
+    self.hintLabel.text = PESTr(@"หน้าเว็บหยุดทำงาน กำลังโหลดใหม่…");
     [webView reload];
 }
 @end
@@ -1165,9 +1168,9 @@ static void PESStyleClose(UIButton* b)
         (task_info_t)&taskInfo, &taskCount);
     if (taskResult == KERN_SUCCESS) {
         const double appUsedGB = (double)taskInfo.phys_footprint / (1024.0 * 1024.0 * 1024.0);
-        self.memoryLabel.text = [NSString stringWithFormat:@"แรมแอป %.2f GB", appUsedGB];
+        self.memoryLabel.text = [NSString stringWithFormat:PESTr(@"แรมแอป %.2f GB"), appUsedGB];
     } else {
-        self.memoryLabel.text = @"แรมแอป —";
+        self.memoryLabel.text = PESTr(@"แรมแอป —");
     }
 
     vm_statistics64_data_t vmStats = {};
@@ -1179,20 +1182,20 @@ static void PESStyleClose(UIButton* b)
             + (uint64_t)vmStats.inactive_count + (uint64_t)vmStats.speculative_count;
         const double availableGB = (double)availablePages * (double)vm_page_size
             / (1024.0 * 1024.0 * 1024.0);
-        self.availableLabel.text = [NSString stringWithFormat:@"ว่าง %.2f GB", availableGB];
+        self.availableLabel.text = [NSString stringWithFormat:PESTr(@"ว่าง %.2f GB"), availableGB];
     } else {
-        self.availableLabel.text = @"ว่าง —";
+        self.availableLabel.text = PESTr(@"ว่าง —");
     }
 
     UIColor *thermalColor = UIColor.systemGreenColor;
-    NSString *thermalText = @"อุณหภูมิ: ปกติ";
+    NSString *thermalText = PESTr(@"อุณหภูมิ: ปกติ");
     switch (state) {
         case NSProcessInfoThermalStateFair:
-            thermalColor = UIColor.systemYellowColor; thermalText = @"อุณหภูมิ: อุ่น"; break;
+            thermalColor = UIColor.systemYellowColor; thermalText = PESTr(@"อุณหภูมิ: อุ่น"); break;
         case NSProcessInfoThermalStateSerious:
-            thermalColor = UIColor.systemOrangeColor; thermalText = @"อุณหภูมิ: ร้อน"; break;
+            thermalColor = UIColor.systemOrangeColor; thermalText = PESTr(@"อุณหภูมิ: ร้อน"); break;
         case NSProcessInfoThermalStateCritical:
-            thermalColor = UIColor.systemRedColor; thermalText = @"อุณหภูมิ: ร้อนมาก"; break;
+            thermalColor = UIColor.systemRedColor; thermalText = PESTr(@"อุณหภูมิ: ร้อนมาก"); break;
         case NSProcessInfoThermalStateNominal:
         default: break;
     }
@@ -1208,13 +1211,13 @@ static void PESStyleClose(UIButton* b)
     const UIDeviceBatteryState bState = dev.batteryState;
     const BOOL charging = (bState == UIDeviceBatteryStateCharging || bState == UIDeviceBatteryStateFull);
     if (level < 0.0f) {
-        self.batteryLabel.text = @"แบต —";
+        self.batteryLabel.text = PESTr(@"แบต —");
         self.batteryFill.backgroundColor = [UIColor colorWithWhite:1 alpha:0.5];
         self.batteryBolt.hidden = YES;
     } else {
         self.batteryBolt.hidden = !charging;
         const int pct = (int)std::lround(level * 100.0);
-        self.batteryLabel.text = [NSString stringWithFormat:@"แบต %d%%", pct];
+        self.batteryLabel.text = [NSString stringWithFormat:PESTr(@"แบต %d%%"), pct];
         UIColor *fillColor = UIColor.systemGreenColor;
         if (!charging && level <= 0.10f)      fillColor = UIColor.systemRedColor;
         else if (!charging && level <= 0.20f) fillColor = UIColor.systemYellowColor;
@@ -1228,7 +1231,7 @@ static void PESStyleClose(UIButton* b)
         f.dateFormat = @"HH:mm";
         return f;
     }();
-    self.clockLabel.text = [NSString stringWithFormat:@"เวลา %@", [clockFormat stringFromDate:NSDate.date]];
+    self.clockLabel.text = [NSString stringWithFormat:PESTr(@"เวลา %@"), [clockFormat stringFromDate:NSDate.date]];
     [self layoutBatteryFill];
 }
 @end
@@ -1342,13 +1345,13 @@ static void PESStyleClose(UIButton* b)
     p.layer.borderWidth = 1;
     p.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.16].CGColor;
 
-    UILabel* title = [self caption:@"เมนูด่วน"];
+    UILabel* title = [self caption:PESTr(@"เมนูด่วน")];
     title.font = [UIFont systemFontOfSize:15 weight:UIFontWeightBold];
     title.frame = CGRectMake(pad, 10, W - pad * 2, 20);
     [p addSubview:title];
 
     // HUD on/off
-    UILabel* hudL = [self caption:@"แสดง HUD"];
+    UILabel* hudL = [self caption:PESTr(@"แสดง HUD")];
     hudL.frame = CGRectMake(pad, 40, 120, 26);
     [p addSubview:hudL];
     UISwitch* hud = [[UISwitch alloc] init];
@@ -1360,7 +1363,7 @@ static void PESStyleClose(UIButton* b)
     [p addSubview:hud];
 
     // Control-buttons opacity
-    UILabel* c1 = [self caption:@"ความทึบปุ่มบังคับ"];
+    UILabel* c1 = [self caption:PESTr(@"ความทึบปุ่มบังคับ")];
     c1.frame = CGRectMake(pad, 78, W - pad * 2, 18);
     [p addSubview:c1];
     const CGFloat opac = [d objectForKey:@"opacity"]
@@ -1370,7 +1373,7 @@ static void PESStyleClose(UIButton* b)
     [p addSubview:s1];
 
     // Ball opacity
-    UILabel* c2 = [self caption:@"ความทึบปุ่มลอย"];
+    UILabel* c2 = [self caption:PESTr(@"ความทึบปุ่มลอย")];
     c2.frame = CGRectMake(pad, 126, W - pad * 2, 18);
     [p addSubview:c2];
     UISlider* s2 = [self sliderValue:self.alpha action:@selector(ballOpacityChanged:)];
@@ -1378,7 +1381,7 @@ static void PESStyleClose(UIButton* b)
     [p addSubview:s2];
 
     // HUD opacity (the same "hud_alpha" as Settings -> ความทึบ HUD)
-    UILabel* c3 = [self caption:@"ความทึบ HUD"];
+    UILabel* c3 = [self caption:PESTr(@"ความทึบ HUD")];
     c3.frame = CGRectMake(pad, 174, W - pad * 2, 18);
     [p addSubview:c3];
     double hudA = [d objectForKey:@"hud_alpha"] ? [d doubleForKey:@"hud_alpha"] : 0.7;
@@ -1472,15 +1475,15 @@ static NSDictionary* PESFetchRanking(NSString* server)
     self.view.backgroundColor = [UIColor colorWithRed:0.04 green:0.06 blue:0.05 alpha:0.97];
     self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     UILabel* title = [UILabel new];
-    title.text = @"🏆 อันดับออนไลน์";
+    title.text = PESTr(@"🏆 อันดับออนไลน์");
     title.font = [UIFont systemFontOfSize:22 weight:UIFontWeightHeavy];
     title.textColor = UIColor.whiteColor;
     UIButton* close = [UIButton buttonWithType:UIButtonTypeSystem];
-    [close setTitle:@"ปิด" forState:UIControlStateNormal];
+    [close setTitle:PESTr(@"ปิด") forState:UIControlStateNormal];
     close.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightBold];
     [close addTarget:self action:@selector(done) forControlEvents:UIControlEventTouchUpInside];
     UIButton* reload = [UIButton buttonWithType:UIButtonTypeSystem];
-    [reload setTitle:@"รีเฟรช" forState:UIControlStateNormal];
+    [reload setTitle:PESTr(@"รีเฟรช") forState:UIControlStateNormal];
     reload.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightBold];
     [reload addTarget:self action:@selector(load) forControlEvents:UIControlEventTouchUpInside];
     UIStackView* top = [[UIStackView alloc] initWithArrangedSubviews:@[ title, [UIView new], reload, close ]];
@@ -1547,9 +1550,9 @@ static NSDictionary* PESFetchRanking(NSString* server)
 - (void)load
 {
     for (UIView* v in _rows.arrangedSubviews) [v removeFromSuperview];
-    _note.text = @"กำลังโหลด…";
+    _note.text = PESTr(@"กำลังโหลด…");
     NSString* server = [NSUserDefaults.standardUserDefaults stringForKey:@"online_server"];
-    if (!server.length) { _note.text = @"ยังไม่มีเซิร์ฟเวอร์ออนไลน์"; return; }
+    if (!server.length) { _note.text = PESTr(@"ยังไม่มีเซิร์ฟเวอร์ออนไลน์"); return; }
     __weak PESRankingViewController* weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSDictionary* result = PESFetchRanking(server);
@@ -1560,11 +1563,11 @@ static NSDictionary* PESFetchRanking(NSString* server)
 - (void)show:(NSDictionary*)result
 {
     NSArray* players = [result[@"players"] isKindOfClass:NSArray.class] ? result[@"players"] : nil;
-    if (!players) { _note.text = @"ต่อเซิร์ฟเวอร์ไม่ได้ ลองใหม่อีกครั้ง"; return; }
-    _note.text = [NSString stringWithFormat:@"ออนไลน์ตอนนี้ %@ คน · ดิวิชั่น 1 สูงสุด · ฤดูกาลละ %@ แมตช์ · ชนะ 3 เสมอ 1 แต้ม",
+    if (!players) { _note.text = PESTr(@"ต่อเซิร์ฟเวอร์ไม่ได้ ลองใหม่อีกครั้ง"); return; }
+    _note.text = [NSString stringWithFormat:PESTr(@"ออนไลน์ตอนนี้ %@ คน · ดิวิชั่น 1 สูงสุด · ฤดูกาลละ %@ แมตช์ · ชนะ 3 เสมอ 1 แต้ม"),
                   result[@"online"] ?: @0, result[@"season_matches"] ?: @10];
-    [self addRow:@[ @"อันดับ", @"ชื่อ", @"ดิวิชั่น", @"แต้ม", @"ชนะ-เสมอ-แพ้", @"ได้-เสีย" ] header:YES highlight:nil];
-    if (players.count == 0) { _note.text = [_note.text stringByAppendingString:@"\nยังไม่มีใครลงแข่ง"]; return; }
+    [self addRow:@[ PESTr(@"อันดับ"), PESTr(@"ชื่อ"), PESTr(@"ดิวิชั่น"), PESTr(@"แต้ม"), PESTr(@"ชนะ-เสมอ-แพ้"), PESTr(@"ได้-เสีย") ] header:YES highlight:nil];
+    if (players.count == 0) { _note.text = [_note.text stringByAppendingString:PESTr(@"\nยังไม่มีใครลงแข่ง")]; return; }
     for (NSDictionary* p in players)
     {
         if (![p isKindOfClass:NSDictionary.class]) continue;
@@ -1722,24 +1725,24 @@ static NSDictionary* PESFetchRanking(NSString* server)
 
     const double average = _matchFpsSum / _matchFpsCount;
     const int minutes = int((now - _matchStart) / 60.0);
-    NSString* heat = @"ปกติ";
+    NSString* heat = PESTr(@"ปกติ");
     UIColor* heatColour = UIColor.systemGreenColor;
     switch (_matchHottest)
     {
-        case NSProcessInfoThermalStateFair: heat = @"อุ่น"; heatColour = UIColor.systemYellowColor; break;
-        case NSProcessInfoThermalStateSerious: heat = @"ร้อน"; heatColour = UIColor.systemOrangeColor; break;
-        case NSProcessInfoThermalStateCritical: heat = @"ร้อนมาก"; heatColour = UIColor.systemRedColor; break;
+        case NSProcessInfoThermalStateFair: heat = PESTr(@"อุ่น"); heatColour = UIColor.systemYellowColor; break;
+        case NSProcessInfoThermalStateSerious: heat = PESTr(@"ร้อน"); heatColour = UIColor.systemOrangeColor; break;
+        case NSProcessInfoThermalStateCritical: heat = PESTr(@"ร้อนมาก"); heatColour = UIColor.systemRedColor; break;
         default: break;
     }
     const float batteryNow = UIDevice.currentDevice.batteryLevel;
     NSString* battery = (_matchBatteryStart >= 0 && batteryNow >= 0 && batteryNow <= _matchBatteryStart)
-        ? [NSString stringWithFormat:@"  ·  แบตลด %d%%", int(std::lround((_matchBatteryStart - batteryNow) * 100))] : @"";
+        ? [NSString stringWithFormat:PESTr(@"  ·  แบตลด %d%%"), int(std::lround((_matchBatteryStart - batteryNow) * 100))] : @"";
     const int lowShare = int(std::lround(100.0 * _matchLowCount / _matchFpsCount));
     NSString* advice = _matchHottest >= NSProcessInfoThermalStateSerious || lowShare > 20
-        ? @"\nเฟรมตกหรือเครื่องร้อน ลองลดความละเอียดหรือปิดเงาคมพิเศษ"
-        : @"\nเครื่องไหวสบาย ตั้งค่าภาพนี้ใช้ต่อได้";
+        ? PESTr(@"\nเฟรมตกหรือเครื่องร้อน ลองลดความละเอียดหรือปิดเงาคมพิเศษ")
+        : PESTr(@"\nเครื่องไหวสบาย ตั้งค่าภาพนี้ใช้ต่อได้");
     NSString* text = [NSString stringWithFormat:
-        @"สรุปแมตช์ (%d นาที)\nเฟรมเฉลี่ย %.0f FPS  ·  ต่ำสุด %.0f  ·  เฟรมตก %d%% ของเวลา\nอุณหภูมิสูงสุด: %@%@%@",
+        PESTr(@"สรุปแมตช์ (%d นาที)\nเฟรมเฉลี่ย %.0f FPS  ·  ต่ำสุด %.0f  ·  เฟรมตก %d%% ของเวลา\nอุณหภูมิสูงสุด: %@%@%@"),
         minutes, average, _matchFpsMin, lowShare, heat, battery, advice];
     LOGI("ios: match summary: %d min, average %.1f fps, lowest %.1f, below target %d%%, hottest %d, battery %.0f%% -> %.0f%%",
          minutes, average, _matchFpsMin, lowShare, int(_matchHottest), _matchBatteryStart * 100.0, batteryNow * 100.0);
@@ -1757,7 +1760,7 @@ static NSDictionary* PESFetchRanking(NSString* server)
         _matchSummary.userInteractionEnabled = NO;
     }
     NSMutableAttributedString* styled = [[NSMutableAttributedString alloc] initWithString:text];
-    const NSRange heatRange = [text rangeOfString:[@"อุณหภูมิสูงสุด: " stringByAppendingString:heat]];
+    const NSRange heatRange = [text rangeOfString:[PESTr(@"อุณหภูมิสูงสุด: ") stringByAppendingString:heat]];
     if (heatRange.location != NSNotFound)
         [styled addAttribute:NSForegroundColorAttributeName value:heatColour range:heatRange];
     [styled addAttribute:NSFontAttributeName value:[UIFont systemFontOfSize:17 weight:UIFontWeightBold]
@@ -1820,7 +1823,7 @@ static NSDictionary* PESFetchRanking(NSString* server)
     [_launcher addSubview:_brand];
 
     UILabel* subtitle = [[UILabel alloc] initWithFrame:CGRectZero];
-    subtitle.text = @"Xbox 360 · iOS Native Port · ภาษาไทย";
+    subtitle.text = PESTr(@"Xbox 360 · iOS Native Port · ภาษาไทย");
     subtitle.textColor = [UIColor colorWithRed:0.80 green:0.93 blue:0.86 alpha:0.85];
     subtitle.font = [UIFont systemFontOfSize:12 weight:UIFontWeightBold];
     subtitle.tag = 1702;
@@ -1853,7 +1856,7 @@ static NSDictionary* PESFetchRanking(NSString* server)
     // Points back at the credit: tapping either opens the owner's page (contact_url
     // in store/updates.json, cached so it works offline). Hidden until a link is known.
     _contactHint = [UILabel new];
-    _contactHint.text = @"ติดต่อสอบถาม 👇";
+    _contactHint.text = PESTr(@"ติดต่อสอบถาม 👇");
     _contactHint.textColor = [UIColor colorWithWhite:1.0 alpha:0.75];
     _contactHint.userInteractionEnabled = YES;
     [_contactHint addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(contactTapped)]];
@@ -1861,7 +1864,7 @@ static NSDictionary* PESFetchRanking(NSString* server)
     [_launcher addSubview:_contactHint];
 
     _donateButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_donateButton setTitle:@"สนับสนุนผมได้ที่นี่ครับ ขอบคุณครับ❤️" forState:UIControlStateNormal];
+    [_donateButton setTitle:PESTr(@"สนับสนุนผมได้ที่นี่ครับ ขอบคุณครับ❤️") forState:UIControlStateNormal];
     [_donateButton setTitleColor:PESLime() forState:UIControlStateNormal];
     _donateButton.backgroundColor = [UIColor colorWithRed:0.07 green:0.09 blue:0.08 alpha:0.85];
     _donateButton.layer.borderWidth = 1;
@@ -1885,19 +1888,19 @@ static NSDictionary* PESFetchRanking(NSString* server)
     [self refreshMemoryBadge:mem];
 
     _filesButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_filesButton setTitle:@"📁  ไฟล์เกม" forState:UIControlStateNormal];
+    [_filesButton setTitle:PESTr(@"📁  ไฟล์เกม") forState:UIControlStateNormal];
     [_filesButton addTarget:self action:@selector(showGameManager) forControlEvents:UIControlEventTouchUpInside];
     [self styleGlassButton:_filesButton];
     [_launcher addSubview:_filesButton];
 
     _settingsButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_settingsButton setTitle:@"⚙  ตั้งค่า" forState:UIControlStateNormal];
+    [_settingsButton setTitle:PESTr(@"⚙  ตั้งค่า") forState:UIControlStateNormal];
     [_settingsButton addTarget:self action:@selector(showLauncherSettings) forControlEvents:UIControlEventTouchUpInside];
     [self styleGlassButton:_settingsButton];
     [_launcher addSubview:_settingsButton];
 
     _aboutButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_aboutButton setTitle:@"ⓘ  เกี่ยวกับ" forState:UIControlStateNormal];
+    [_aboutButton setTitle:PESTr(@"ⓘ  เกี่ยวกับ") forState:UIControlStateNormal];
     [_aboutButton addTarget:self action:@selector(showAbout) forControlEvents:UIControlEventTouchUpInside];
     [self styleGlassButton:_aboutButton];
     [_launcher addSubview:_aboutButton];
@@ -1962,37 +1965,37 @@ static NSDictionary* PESFetchRanking(NSString* server)
     [self applyCommunityStats:nil];
 
     _bugReportButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_bugReportButton setTitle:@"🐞  แจ้งบัค" forState:UIControlStateNormal];
+    [_bugReportButton setTitle:PESTr(@"🐞  แจ้งบัค") forState:UIControlStateNormal];
     [_bugReportButton addTarget:self action:@selector(showBugReport) forControlEvents:UIControlEventTouchUpInside];
     [self styleGlassButton:_bugReportButton];
     [_launcher addSubview:_bugReportButton];
 
     _updateButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_updateButton setTitle:@"⟳  อัพเดท" forState:UIControlStateNormal];
+    [_updateButton setTitle:PESTr(@"⟳  อัพเดท") forState:UIControlStateNormal];
     [_updateButton addTarget:self action:@selector(checkForUpdateTapped) forControlEvents:UIControlEventTouchUpInside];
     [self styleGlassButton:_updateButton];
     [_launcher addSubview:_updateButton];
 
     _patchStoreButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_patchStoreButton setTitle:@"🧩  แพทช์" forState:UIControlStateNormal];
+    [_patchStoreButton setTitle:PESTr(@"🧩  แพทช์") forState:UIControlStateNormal];
     [_patchStoreButton addTarget:self action:@selector(showPatchStore) forControlEvents:UIControlEventTouchUpInside];
     [self styleGlassButton:_patchStoreButton];
     [_launcher addSubview:_patchStoreButton];
 
     _saveButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_saveButton setTitle:@"💾  เซฟ" forState:UIControlStateNormal];
+    [_saveButton setTitle:PESTr(@"💾  เซฟ") forState:UIControlStateNormal];
     [_saveButton addTarget:self action:@selector(showSaveStore) forControlEvents:UIControlEventTouchUpInside];
     [self styleGlassButton:_saveButton];
     [_launcher addSubview:_saveButton];
 
     _keyButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_keyButton setTitle:@"🔑  กุญแจ" forState:UIControlStateNormal];
+    [_keyButton setTitle:PESTr(@"🔑  กุญแจ") forState:UIControlStateNormal];
     [_keyButton addTarget:self action:@selector(showKeyManager) forControlEvents:UIControlEventTouchUpInside];
     [self styleGlassButton:_keyButton];
     [_launcher addSubview:_keyButton];
 
     _playButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_playButton setTitle:@"▶  เล่นเกม" forState:UIControlStateNormal];
+    [_playButton setTitle:PESTr(@"▶  เล่นเกม") forState:UIControlStateNormal];
     [_playButton addTarget:self action:@selector(playGame) forControlEvents:UIControlEventTouchUpInside];
     _playButton.hidden = YES; // shown only after a complete game install is verified
     [self stylePlayButton:_playButton];
@@ -2007,21 +2010,21 @@ static NSDictionary* PESFetchRanking(NSString* server)
     [_launcher addSubview:_playButton];
 
     UILabel* gameTitle = [[UILabel alloc] initWithFrame:CGRectZero];
-    gameTitle.text = @"สถานะเกม";
+    gameTitle.text = PESTr(@"สถานะเกม");
     gameTitle.textColor = UIColor.whiteColor;
     gameTitle.font = [UIFont systemFontOfSize:21 weight:UIFontWeightBold];
     gameTitle.tag = 1710;
     [_downloadPanel addSubview:gameTitle];
 
     _downloadInfo = [[UILabel alloc] initWithFrame:CGRectZero];
-    _downloadInfo.text = @"ISO ของคุณเองผ่านแอป Files";
+    _downloadInfo.text = PESTr(@"ISO ของคุณเองผ่านแอป Files");
     _downloadInfo.textColor = [UIColor colorWithRed:0.74 green:0.80 blue:0.87 alpha:1];
     _downloadInfo.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
     _downloadInfo.numberOfLines = 2;
     [_downloadPanel addSubview:_downloadInfo];
 
     _downloadMainButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_downloadMainButton setTitle:@"⬇  ดาวน์โหลดเกม (ลิงก์หลัก) · GoFile" forState:UIControlStateNormal];
+    [_downloadMainButton setTitle:PESTr(@"⬇  ดาวน์โหลดเกม (ลิงก์หลัก) · GoFile") forState:UIControlStateNormal];
     [_downloadMainButton addTarget:self action:@selector(downloadMainGame) forControlEvents:UIControlEventTouchUpInside];
     [self styleLauncherButton:_downloadMainButton primary:YES];
     _downloadMainButton.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightBold];
@@ -2029,7 +2032,7 @@ static NSDictionary* PESFetchRanking(NSString* server)
     _downloadMainButton.hidden = YES;   // PES 2018: no game download links; the player adds their own ISO in Files
 
     _downloadURLButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_downloadURLButton setTitle:@"⬇  ดาวน์โหลดสำรอง 2 · Pixeldrain" forState:UIControlStateNormal];
+    [_downloadURLButton setTitle:PESTr(@"⬇  ดาวน์โหลดสำรอง 2 · Pixeldrain") forState:UIControlStateNormal];
     [_downloadURLButton addTarget:self action:@selector(downloadBackupGame) forControlEvents:UIControlEventTouchUpInside];
     [self styleLauncherButton:_downloadURLButton primary:NO];
     _downloadURLButton.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
@@ -2037,7 +2040,7 @@ static NSDictionary* PESFetchRanking(NSString* server)
     _downloadURLButton.hidden = YES;   // PES 2018: no game download links; the player adds their own ISO in Files
 
     _downloadBackupButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_downloadBackupButton setTitle:@"⬇  ดาวน์โหลดสำรอง 3 · Google Drive" forState:UIControlStateNormal];
+    [_downloadBackupButton setTitle:PESTr(@"⬇  ดาวน์โหลดสำรอง 3 · Google Drive") forState:UIControlStateNormal];
     [_downloadBackupButton addTarget:self action:@selector(downloadCustomURL) forControlEvents:UIControlEventTouchUpInside];
     [self styleLauncherButton:_downloadBackupButton primary:NO];
     _downloadBackupButton.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
@@ -2051,20 +2054,20 @@ static NSDictionary* PESFetchRanking(NSString* server)
 
     // ---- install page (shown until the game is installed) ----
     _pickISOButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_pickISOButton setTitle:@"📁  เลือก ISO จาก Files" forState:UIControlStateNormal];
+    [_pickISOButton setTitle:PESTr(@"📁  เลือก ISO จาก Files") forState:UIControlStateNormal];
     [_pickISOButton addTarget:self action:@selector(chooseGameImage) forControlEvents:UIControlEventTouchUpInside];
     [self stylePlayButton:_pickISOButton];
     [_downloadPanel addSubview:_pickISOButton];
 
     UILabel* orLabel = [UILabel new];
-    orLabel.text = @"หรือ  ·  ดาวน์โหลดจากลิงก์ของคุณเอง";
+    orLabel.text = PESTr(@"หรือ  ·  ดาวน์โหลดจากลิงก์ของคุณเอง");
     orLabel.textColor = [UIColor colorWithRed:0.74 green:0.80 blue:0.87 alpha:1];
     orLabel.tag = 1721;
     [_downloadPanel addSubview:orLabel];
 
     _linkField = [UITextField new];
-    _linkField.placeholder = @"วางลิงก์ไฟล์สำรองของคุณ…";
-    _linkField.attributedPlaceholder = [[NSAttributedString alloc] initWithString:@"วางลิงก์ไฟล์สำรองของคุณ…"
+    _linkField.placeholder = PESTr(@"วางลิงก์ไฟล์สำรองของคุณ…");
+    _linkField.attributedPlaceholder = [[NSAttributedString alloc] initWithString:PESTr(@"วางลิงก์ไฟล์สำรองของคุณ…")
         attributes:@{NSForegroundColorAttributeName: [UIColor colorWithWhite:1 alpha:0.42]}];
     _linkField.textColor = UIColor.whiteColor;
     _linkField.backgroundColor = [UIColor colorWithWhite:0 alpha:0.35];
@@ -2083,7 +2086,7 @@ static NSDictionary* PESFetchRanking(NSString* server)
     [_downloadPanel addSubview:_linkField];
 
     _linkGoButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_linkGoButton setTitle:@"ดาวน์โหลด" forState:UIControlStateNormal];
+    [_linkGoButton setTitle:PESTr(@"ดาวน์โหลด") forState:UIControlStateNormal];
     [_linkGoButton setTitleColor:PESLime() forState:UIControlStateNormal];
     _linkGoButton.backgroundColor = [PESLime() colorWithAlphaComponent:0.15];
     _linkGoButton.layer.cornerRadius = 10;
@@ -2093,7 +2096,7 @@ static NSDictionary* PESFetchRanking(NSString* server)
     [_downloadPanel addSubview:_linkGoButton];
 
     UILabel* linkHint = [UILabel new];
-    linkHint.text = @"ลิงก์ตรง, Google Drive หรือหน้าแชร์ GoFile · ISO ไฟล์เดียว · พักและต่อได้";
+    linkHint.text = PESTr(@"ลิงก์ตรง, Google Drive หรือหน้าแชร์ GoFile · ISO ไฟล์เดียว · พักและต่อได้");
     linkHint.textColor = [UIColor colorWithRed:0.60 green:0.68 blue:0.73 alpha:1];
     linkHint.adjustsFontSizeToFitWidth = YES;
     linkHint.minimumScaleFactor = 0.7;
@@ -2101,7 +2104,7 @@ static NSDictionary* PESFetchRanking(NSString* server)
     [_downloadPanel addSubview:linkHint];
 
     _airdropButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_airdropButton setTitle:@"💻  โอนจากคอมผ่าน AirDrop / Finder (วิธีทำ)" forState:UIControlStateNormal];
+    [_airdropButton setTitle:PESTr(@"💻  โอนจากคอมผ่าน AirDrop / Finder (วิธีทำ)") forState:UIControlStateNormal];
     [_airdropButton addTarget:self action:@selector(showTransferHelp) forControlEvents:UIControlEventTouchUpInside];
     [self styleGlassButton:_airdropButton];
     [_downloadPanel addSubview:_airdropButton];
@@ -2116,14 +2119,14 @@ static NSDictionary* PESFetchRanking(NSString* server)
     _status.numberOfLines = 1;
     _status.textColor = UIColor.whiteColor;
     _status.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
-    _status.text = @"🔴 ตรวจไม่พบไฟล์เกม · เลือกดาวน์โหลดหรือนำเข้า ISO";
+    _status.text = PESTr(@"🔴 ตรวจไม่พบไฟล์เกม · เลือกดาวน์โหลดหรือนำเข้า ISO");
     [_downloadPanel addSubview:_status];
 
     _downloadStatus = [[UILabel alloc] initWithFrame:CGRectZero];
     _downloadStatus.numberOfLines = 1;
     _downloadStatus.textColor = [UIColor colorWithWhite:0.92 alpha:1.0];
     _downloadStatus.font = [UIFont monospacedDigitSystemFontOfSize:13 weight:UIFontWeightSemibold];
-    _downloadStatus.text = @"พร้อมดาวน์โหลด";
+    _downloadStatus.text = PESTr(@"พร้อมดาวน์โหลด");
     _downloadStatus.adjustsFontSizeToFitWidth = YES;
     _downloadStatus.minimumScaleFactor = 0.6;
     [_downloadPanel addSubview:_downloadStatus];
@@ -2135,19 +2138,19 @@ static NSDictionary* PESFetchRanking(NSString* server)
     [_downloadPanel addSubview:_downloadProgress];
 
     _pauseButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_pauseButton setTitle:@"Ⅱ พัก" forState:UIControlStateNormal];
+    [_pauseButton setTitle:PESTr(@"Ⅱ พัก") forState:UIControlStateNormal];
     [_pauseButton addTarget:self action:@selector(pauseGameDownload) forControlEvents:UIControlEventTouchUpInside];
     [self styleGlassButton:_pauseButton];
     [_downloadPanel addSubview:_pauseButton];
 
     _resumeButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_resumeButton setTitle:@"▶ ต่อ" forState:UIControlStateNormal];
+    [_resumeButton setTitle:PESTr(@"▶ ต่อ") forState:UIControlStateNormal];
     [_resumeButton addTarget:self action:@selector(resumeGameDownload) forControlEvents:UIControlEventTouchUpInside];
     [self styleGlassButton:_resumeButton];
     [_downloadPanel addSubview:_resumeButton];
 
     _cancelButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_cancelButton setTitle:@"✕ ยกเลิก" forState:UIControlStateNormal];
+    [_cancelButton setTitle:PESTr(@"✕ ยกเลิก") forState:UIControlStateNormal];
     [_cancelButton addTarget:self action:@selector(cancelGameDownload) forControlEvents:UIControlEventTouchUpInside];
     [self styleGlassButton:_cancelButton];
     [_downloadPanel addSubview:_cancelButton];
@@ -2186,17 +2189,17 @@ static NSDictionary* PESFetchRanking(NSString* server)
                 NSString *rate = @"";
                 if (smoothedSpeed > 0) {
                     const double left = double(expected - received) / smoothedSpeed;
-                    NSString *eta = left >= 3600 ? [NSString stringWithFormat:@"เหลือ %d ชม. %d นาที", int(left / 3600), int(fmod(left, 3600) / 60)]
-                                  : left >= 60 ? [NSString stringWithFormat:@"เหลือ %d นาที", int(left / 60) + 1]
-                                               : @"เหลือไม่ถึง 1 นาที";
+                    NSString *eta = left >= 3600 ? [NSString stringWithFormat:PESTr(@"เหลือ %d ชม. %d นาที"), int(left / 3600), int(fmod(left, 3600) / 60)]
+                                  : left >= 60 ? [NSString stringWithFormat:PESTr(@"เหลือ %d นาที"), int(left / 60) + 1]
+                                               : PESTr(@"เหลือไม่ถึง 1 นาที");
                     rate = [NSString stringWithFormat:@"  ·  %.1f MB/s  ·  %@", smoothedSpeed / 1e6, eta];
                 }
-                self->_downloadStatus.text = [NSString stringWithFormat:@"กำลังดาวน์โหลด  %.1f%%  ·  %.2f / %.2f GB%@",
+                self->_downloadStatus.text = [NSString stringWithFormat:PESTr(@"กำลังดาวน์โหลด  %.1f%%  ·  %.2f / %.2f GB%@"),
                     100.0 * fraction, double(received) / 1e9, double(expected) / 1e9, rate];
             } else if ([note.userInfo[@"restored"] boolValue]) {
-                self->_downloadStatus.text = @"กู้คืนรายการดาวน์โหลดแล้ว · กำลังตรวจสอบข้อมูล…";
+                self->_downloadStatus.text = PESTr(@"กู้คืนรายการดาวน์โหลดแล้ว · กำลังตรวจสอบข้อมูล…");
             }
-            if (paused) self->_downloadStatus.text = @"พักดาวน์โหลดแล้ว · สามารถกด ต่อ เพื่อดาวน์โหลดต่อ";
+            if (paused) self->_downloadStatus.text = PESTr(@"พักดาวน์โหลดแล้ว · สามารถกด ต่อ เพื่อดาวน์โหลดต่อ");
         }];
     [NSNotificationCenter.defaultCenter addObserverForName:@"PESInstallProgressDidChange"
         object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
@@ -2207,10 +2210,10 @@ static NSDictionary* PESFetchRanking(NSString* server)
                 // InstallReport already formats a compact percentage. Do not
                 // prepend a second percentage or duplicate the whole message.
                 self->_downloadStatus.text = message.length ? message :
-                    [NSString stringWithFormat:@"ติดตั้ง %.1f%%", 100.0 * fraction];
+                    [NSString stringWithFormat:PESTr(@"ติดตั้ง %.1f%%"), 100.0 * fraction];
             } else {
                 self->_downloadProgress.progress = 0.0f;
-                self->_downloadStatus.text = message.length ? message : @"กำลังเตรียมติดตั้ง ISO…";
+                self->_downloadStatus.text = message.length ? message : PESTr(@"กำลังเตรียมติดตั้ง ISO…");
             }
             self->_downloadStatus.hidden = NO;
             [self->_downloadPanel bringSubviewToFront:self->_downloadStatus];
@@ -2279,7 +2282,7 @@ static NSDictionary* PESFetchRanking(NSString* server)
         label.textAlignment = NSTextAlignmentCenter;
         label.textColor = UIColor.whiteColor;
         label.font = [UIFont systemFontOfSize:22 weight:UIFontWeightSemibold];
-        label.text = @"📺 กำลังเล่นบนทีวี\n\nใช้มือถือเป็นจอยควบคุม";
+        label.text = PESTr(@"📺 กำลังเล่นบนทีวี\n\nใช้มือถือเป็นจอยควบคุม");
         [_tvNote addSubview:label];
         // Below the touch controls, so the buttons stay usable on top.
         [_game insertSubview:_tvNote belowSubview:_touch];
@@ -2516,9 +2519,9 @@ static NSDictionary* PESFetchRanking(NSString* server)
     // Not installed: the panel is the install page and the left column shows the steps.
     const BOOL installed = !_playButton.hidden;
     const BOOL busy = g_installing.load() || g_importingDisc.load() || _downloadManager.isRunning || _downloadManager.isPaused;
-    ((UILabel*)[_downloadPanel viewWithTag:1710]).text = installed ? @"สถานะเกม" : @"เลือกวิธีใส่เกม";
-    _downloadInfo.text = installed ? @"ISO ของคุณเองผ่านแอป Files"
-                                   : @"ISO ไฟล์เดียว หรือไฟล์ที่หั่นเป็นหลายส่วน (เช่น Game18-1…5)";
+    ((UILabel*)[_downloadPanel viewWithTag:1710]).text = installed ? PESTr(@"สถานะเกม") : PESTr(@"เลือกวิธีใส่เกม");
+    _downloadInfo.text = installed ? PESTr(@"ISO ของคุณเองผ่านแอป Files")
+                                   : PESTr(@"ISO ไฟล์เดียว หรือไฟล์ที่หั่นเป็นหลายส่วน (เช่น Game18-1…5)");
     statusRows.hidden = !installed;
     {
         UILabel* orLabel = (UILabel*)[_downloadPanel viewWithTag:1721];
@@ -2561,7 +2564,7 @@ static NSDictionary* PESFetchRanking(NSString* server)
                                  MAX(1.0, CGRectGetMinY(_settingsButton.frame) - stepsTop - 8.0 * scale));
         const BOOL found = !FindDiscImage().empty();
         const int active = g_installing.load() ? 3 : (found || g_importingDisc.load()) ? 2 : 1;
-        NSArray<NSString*>* names = @[@"ได้รับไฟล์เกม", @"ตรวจรุ่น default.xex", @"แตกไฟล์เกม", @"พร้อมเล่น"];
+        NSArray<NSString*>* names = @[PESTr(@"ได้รับไฟล์เกม"), PESTr(@"ตรวจรุ่น default.xex"), PESTr(@"แตกไฟล์เกม"), PESTr(@"พร้อมเล่น")];
         NSMutableAttributedString* text = [NSMutableAttributedString new];
         NSMutableParagraphStyle* para = [NSMutableParagraphStyle new];
         para.paragraphSpacing = 8.0 * scale;
@@ -2609,7 +2612,7 @@ static NSDictionary* PESFetchRanking(NSString* server)
     BOOL hasSaves = [[fm contentsOfDirectoryAtPath:[docs stringByAppendingPathComponent:@"saves"] error:nil] count] > 0;
     NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
     NSString* res = [d stringForKey:@"resolution"] ?: @"native";
-    NSString* resName = [res isEqualToString:@"sharp"] ? @"Sharp 720p+FSR" : [res isEqualToString:@"ss125"] ? @"SS 900p+FSR" : [res isEqualToString:@"fsr1080"] ? @"Sharp 1080p+FSR" : [res isEqualToString:@"performance"] ? @"ประหยัด 540p" : @"Native 720p";
+    NSString* resName = [res isEqualToString:@"sharp"] ? @"Sharp 720p+FSR" : [res isEqualToString:@"ss125"] ? @"SS 900p+FSR" : [res isEqualToString:@"fsr1080"] ? @"Sharp 1080p+FSR" : [res isEqualToString:@"performance"] ? PESTr(@"ประหยัด 540p") : @"Native 720p";
     NSString* rate = [d stringForKey:@"framerate"] ?: @"60";
     const BOOL pad = GCController.controllers.count > 0;
     const BOOL hasKey = PESHasValidKey(nil, nil);
@@ -2618,12 +2621,12 @@ static NSDictionary* PESFetchRanking(NSString* server)
     UIColor* plain = [UIColor colorWithWhite:0.92 alpha:1];
     UIColor* dim = [UIColor colorWithRed:0.74 green:0.80 blue:0.87 alpha:1];
     NSArray* rows = @[
-        @[@"default.xex", hasXex ? @"✓ พบแล้ว" : @"ยังไม่พบ", hasXex ? lime : dim],
-        @[@"ไฟล์ CPK", cpk ? [NSString stringWithFormat:@"%lu ไฟล์", (unsigned long)cpk] : @"ยังไม่พบ", cpk ? lime : dim],
-        @[@"เซฟเกม", hasSaves ? @"มีเซฟ" : @"ยังไม่มี", hasSaves ? lime : dim],
-        @[@"ความละเอียด", [NSString stringWithFormat:@"%@ · %@ fps", resName, rate], plain],
-        @[@"จอย", pad ? @"เชื่อมต่อแล้ว" : @"ไม่ได้เชื่อมต่อ", pad ? lime : dim],
-        @[@"กุญแจ", hasKey ? @"✓ ใช้ได้" : @"ยังไม่มี", hasKey ? lime : dim],
+        @[@"default.xex", hasXex ? PESTr(@"✓ พบแล้ว") : PESTr(@"ยังไม่พบ"), hasXex ? lime : dim],
+        @[PESTr(@"ไฟล์ CPK"), cpk ? [NSString stringWithFormat:PESTr(@"%lu ไฟล์"), (unsigned long)cpk] : PESTr(@"ยังไม่พบ"), cpk ? lime : dim],
+        @[PESTr(@"เซฟเกม"), hasSaves ? PESTr(@"มีเซฟ") : PESTr(@"ยังไม่มี"), hasSaves ? lime : dim],
+        @[PESTr(@"ความละเอียด"), [NSString stringWithFormat:@"%@ · %@ fps", resName, rate], plain],
+        @[PESTr(@"จอย"), pad ? PESTr(@"เชื่อมต่อแล้ว") : PESTr(@"ไม่ได้เชื่อมต่อ"), pad ? lime : dim],
+        @[PESTr(@"กุญแจ"), hasKey ? PESTr(@"✓ ใช้ได้") : PESTr(@"ยังไม่มี"), hasKey ? lime : dim],
     ];
     NSMutableParagraphStyle* para = [NSMutableParagraphStyle new];
     para.tabStops = @[[[NSTextTab alloc] initWithTextAlignment:NSTextAlignmentRight location:width options:@{}]];
@@ -2648,7 +2651,7 @@ static NSDictionary* PESFetchRanking(NSString* server)
     NSString* text = [_linkField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     NSURL* url = text.length ? [NSURL URLWithString:text] : nil;
     if (!url || ![url.scheme.lowercaseString isEqualToString:@"https"]) {
-        _status.text = @"ใส่ลิงก์ที่ขึ้นต้นด้วย https:// ของไฟล์สำรองของคุณ";
+        _status.text = PESTr(@"ใส่ลิงก์ที่ขึ้นต้นด้วย https:// ของไฟล์สำรองของคุณ");
         _status.hidden = NO;
         return;
     }
@@ -2664,13 +2667,13 @@ static NSDictionary* PESFetchRanking(NSString* server)
 
 - (void)showTransferHelp
 {
-    UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"โอนไฟล์เกมจากคอม"
-        message:@"Mac: เปิด Finder เลือก iPhone → แท็บ Files → ลากไฟล์ ISO (หรือ Game18-1…5 ทุกส่วน) ไปวางในโฟลเดอร์ PES2018\n\n"
+    UIAlertController* alert = [UIAlertController alertControllerWithTitle:PESTr(@"โอนไฟล์เกมจากคอม")
+        message:PESTr(@"Mac: เปิด Finder เลือก iPhone → แท็บ Files → ลากไฟล์ ISO (หรือ Game18-1…5 ทุกส่วน) ไปวางในโฟลเดอร์ PES2018\n\n"
                 @"AirDrop: ส่งไฟล์มาที่ iPhone แล้วเลือกบันทึกลง Files → On My iPhone → PES2018\n\n"
                 @"Windows: ใช้แอป Apple Devices / iTunes → File Sharing → PES2018\n\n"
-                @"เสร็จแล้วเปิดแอปใหม่ แอปจะเจอไฟล์และติดตั้งให้เอง"
+                @"เสร็จแล้วเปิดแอปใหม่ แอปจะเจอไฟล์และติดตั้งให้เอง")
         preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"เข้าใจแล้ว" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:PESTr(@"เข้าใจแล้ว") style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 
@@ -2737,12 +2740,12 @@ static NSDictionary* PESFetchRanking(NSString* server)
     const uint32_t totalMB = android::perf::TotalMemoryMB();
     if ([self memoryIsUnlocked])
     {
-        mem.text = [NSString stringWithFormat:@"🔓 เพิ่มแรมแล้ว · %u MB", allowedMB];
+        mem.text = [NSString stringWithFormat:PESTr(@"🔓 เพิ่มแรมแล้ว · %u MB"), allowedMB];
         mem.textColor = [UIColor colorWithRed:0.35 green:1.0 blue:0.55 alpha:0.95];
     }
     else
     {
-        mem.text = [NSString stringWithFormat:@"🔒 ยังไม่เพิ่มแรม (เสี่ยงเด้ง) · %u/%u MB · แตะ", allowedMB, totalMB];
+        mem.text = [NSString stringWithFormat:PESTr(@"🔒 ยังไม่เพิ่มแรม (เสี่ยงเด้ง) · %u/%u MB · แตะ"), allowedMB, totalMB];
         mem.textColor = [UIColor colorWithRed:1.0 green:0.72 blue:0.25 alpha:0.98];
     }
 }
@@ -2753,17 +2756,17 @@ static NSDictionary* PESFetchRanking(NSString* server)
     const uint32_t allowedMB = android::perf::AvailableMemoryMB();
     const uint32_t totalMB = android::perf::TotalMemoryMB();
     const BOOL ok = [self memoryIsUnlocked];
-    NSString* head = ok ? @"✓ หน่วยความจำพร้อมใช้งาน"
-                        : @"⚠ แอพได้หน่วยความจำน้อยกว่าที่ควร";
+    NSString* head = ok ? PESTr(@"✓ หน่วยความจำพร้อมใช้งาน")
+                        : PESTr(@"⚠ แอพได้หน่วยความจำน้อยกว่าที่ควร");
     NSString* body = [NSString stringWithFormat:
-        @"%@\n\nเครื่องนี้: แรม %u MB · แอพใช้ได้ %u MB\n\n"
+        PESTr(@"%@\n\nเครื่องนี้: แรม %u MB · แอพใช้ได้ %u MB\n\n"
          "ถ้าได้น้อยและเครื่องแรมน้อย (4GB) อาจเด้งตอนจบเกม แก้โดยเซ็น/ติดตั้งใหม่ด้วย "
          "AltStore Classic 2.2+ หรือ ESign ที่เปิดตัวเลือก entitlement เพิ่มหน่วยความจำ "
-         "(increased memory limit) แล้วแรมที่แอพใช้ได้จะเพิ่มขึ้น",
+         "(increased memory limit) แล้วแรมที่แอพใช้ได้จะเพิ่มขึ้น"),
         head, totalMB, allowedMB];
-    UIAlertController* a = [UIAlertController alertControllerWithTitle:@"สถานะหน่วยความจำ"
+    UIAlertController* a = [UIAlertController alertControllerWithTitle:PESTr(@"สถานะหน่วยความจำ")
         message:body preferredStyle:UIAlertControllerStyleAlert];
-    [a addAction:[UIAlertAction actionWithTitle:@"ตกลง" style:UIAlertActionStyleDefault handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:PESTr(@"ตกลง") style:UIAlertActionStyleDefault handler:nil]];
     [self presentViewController:a animated:YES completion:nil];
 }
 
@@ -2783,8 +2786,8 @@ static NSDictionary* PESFetchRanking(NSString* server)
     [NSFileManager.defaultManager createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:nil];
     NSURL* readme = [folder URLByAppendingPathComponent:@"README.txt"];
     if (![NSFileManager.defaultManager fileExistsAtPath:readme.path])
-        [@"ใส่ไฟล์เพลง (.mp3 .m4a .aac .wav) ในโฟลเดอร์นี้ เพื่อเล่นเป็นเพลงพื้นหลังหน้าเมนู (เล่นเพลงแรกตามชื่อไฟล์)\n"
-          "Put a song (.mp3 .m4a .aac .wav) here to play it behind the launcher (the first by name).\n"
+        [PESTr(@"ใส่ไฟล์เพลง (.mp3 .m4a .aac .wav) ในโฟลเดอร์นี้ เพื่อเล่นเป็นเพลงพื้นหลังหน้าเมนู (เล่นเพลงแรกตามชื่อไฟล์)\n"
+          "Put a song (.mp3 .m4a .aac .wav) here to play it behind the launcher (the first by name).\n")
             writeToURL:readme atomically:YES encoding:NSUTF8StringEncoding error:nil];
     NSArray<NSURL*>* items = [NSFileManager.defaultManager contentsOfDirectoryAtURL:folder
         includingPropertiesForKeys:nil options:NSDirectoryEnumerationSkipsHiddenFiles error:nil];
@@ -2860,12 +2863,12 @@ static NSDictionary* PESFetchRanking(NSString* server)
     if (!PESHasValidKeyAt(nil, &why, nil, &expires)) { [self askForKey:why]; return; }
     if (![expires isEqualToString:@"never"] && !_keyTimeChecked) {
         // A key with an expiry date is judged by the network's time, not the phone's.
-        _status.text = @"🔑 กำลังตรวจวันหมดอายุของกุญแจกับอินเทอร์เน็ต…";
+        _status.text = PESTr(@"🔑 กำลังตรวจวันหมดอายุของกุญแจกับอินเทอร์เน็ต…");
         _status.hidden = NO;
         PESNetworkTime(^(NSDate* now) {
             NSString* reason = nil;
             if (!now) {
-                self->_status.text = @"ต่ออินเทอร์เน็ตก่อนเล่นครับ (กุญแจที่มีวันหมดอายุต้องตรวจเวลาจากเน็ตทุกครั้งที่เปิดเกม)";
+                self->_status.text = PESTr(@"ต่ออินเทอร์เน็ตก่อนเล่นครับ (กุญแจที่มีวันหมดอายุต้องตรวจเวลาจากเน็ตทุกครั้งที่เปิดเกม)");
             } else if (!PESHasValidKeyAt(nil, &reason, now, nil)) {
                 [self askForKey:reason];
             } else {
@@ -2888,12 +2891,12 @@ static NSDictionary* PESFetchRanking(NSString* server)
             NSDate* last = [ud objectForKey:okKey];
             if ([last isKindOfClass:NSDate.class] && -[last timeIntervalSinceNow] < 7 * 86400) go();
             else {
-                self->_status.text = @"ต่ออินเทอร์เน็ตก่อนเล่นครับ (ต้องตรวจกุญแจกับเซิร์ฟเวอร์อย่างน้อยทุก 7 วัน)";
+                self->_status.text = PESTr(@"ต่ออินเทอร์เน็ตก่อนเล่นครับ (ต้องตรวจกุญแจกับเซิร์ฟเวอร์อย่างน้อยทุก 7 วัน)");
                 self->_status.hidden = NO;
             }
         };
         if (!keyId || server.length == 0) { offline(); return; }
-        _status.text = @"🔑 กำลังตรวจกุญแจกับเซิร์ฟเวอร์…";
+        _status.text = PESTr(@"🔑 กำลังตรวจกุญแจกับเซิร์ฟเวอร์…");
         _status.hidden = NO;
         PESOnlineKeyCheck(server, keyId, holder, ^(int result, NSString* reason) {
             if (result == 1 || result == 2) {
@@ -2992,7 +2995,7 @@ static NSString* const kStoreBase = @"https://raw.githubusercontent.com/jamesmit
                 if (n < 0) { [out addObject:d]; continue; }
                 NSMutableDictionary* m = [d mutableCopy];
                 NSString* desc = [d[@"desc"] isKindOfClass:NSString.class] ? d[@"desc"] : @"";
-                m[@"desc"] = [NSString stringWithFormat:@"%@%@⬇ โหลดแล้ว %ld ครั้ง", desc, desc.length ? @" · " : @"", n];
+                m[@"desc"] = [NSString stringWithFormat:PESTr(@"%@%@⬇ โหลดแล้ว %ld ครั้ง"), desc, desc.length ? @" · " : @"", n];
                 [out addObject:m];
             }
             dispatch_async(dispatch_get_main_queue(), ^{ done(out); });
@@ -3008,7 +3011,7 @@ static NSString* const kStoreBase = @"https://raw.githubusercontent.com/jamesmit
 {
     UIAlertController* a = [UIAlertController alertControllerWithTitle:title message:msg
         preferredStyle:UIAlertControllerStyleAlert];
-    [a addAction:[UIAlertAction actionWithTitle:@"ตกลง" style:UIAlertActionStyleDefault handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:PESTr(@"ตกลง") style:UIAlertActionStyleDefault handler:nil]];
     [self presentViewController:a animated:YES completion:nil];
 }
 
@@ -3019,11 +3022,11 @@ static NSString* const kStoreBase = @"https://raw.githubusercontent.com/jamesmit
 {
     if (!self.isViewLoaded || !self.view.window || self.presentedViewController) return;
     if (g_started.load()) {
-        [self patchAlert:@"เกมกำลังเล่นอยู่" message:@"ปิดเกมให้สนิทแล้วเปิดแอพใหม่ ก่อนติดตั้งไฟล์เซฟนะครับ"];
+        [self patchAlert:PESTr(@"เกมกำลังเล่นอยู่") message:PESTr(@"ปิดเกมให้สนิทแล้วเปิดแอพใหม่ ก่อนติดตั้งไฟล์เซฟนะครับ")];
         return;
     }
     if (_downloadManager.isRunning || g_installing.load()) {
-        [self patchAlert:@"กำลังดาวน์โหลดอื่นอยู่" message:@"รอให้ดาวน์โหลด/ติดตั้งที่ค้างอยู่เสร็จก่อนนะครับ"];
+        [self patchAlert:PESTr(@"กำลังดาวน์โหลดอื่นอยู่") message:PESTr(@"รอให้ดาวน์โหลด/ติดตั้งที่ค้างอยู่เสร็จก่อนนะครับ")];
         return;
     }
     _pickingSaves = true;
@@ -3056,9 +3059,9 @@ static NSString* const kStoreBase = @"https://raw.githubusercontent.com/jamesmit
                   err.localizedDescription.UTF8String);
         if (scoped) [url stopAccessingSecurityScopedResource];
     }
-    if (!copied) { [self patchAlert:@"ติดตั้งไม่สำเร็จ" message:@"คัดลอกไฟล์ที่เลือกไม่ได้"]; return; }
+    if (!copied) { [self patchAlert:PESTr(@"ติดตั้งไม่สำเร็จ") message:PESTr(@"คัดลอกไฟล์ที่เลือกไม่ได้")]; return; }
 
-    UIAlertController* inst = [UIAlertController alertControllerWithTitle:@"กำลังติดตั้งไฟล์เซฟ…"
+    UIAlertController* inst = [UIAlertController alertControllerWithTitle:PESTr(@"กำลังติดตั้งไฟล์เซฟ…")
         message:nil preferredStyle:UIAlertControllerStyleAlert];
     [self presentViewController:inst animated:YES completion:nil];
     const std::string inboxS = inbox.string(), modsS = g_modsFolder, savesS = savesP.string();
@@ -3091,19 +3094,19 @@ static NSString* const kStoreBase = @"https://raw.githubusercontent.com/jamesmit
         dispatch_async(dispatch_get_main_queue(), ^{
             [inst dismissViewControllerAnimated:YES completion:^{
                 if (savedN.length) {
-                    NSString* msg = [NSString stringWithFormat:@"%@\nเซฟเดิม (ถ้ามี) เก็บไว้เป็น .bak\nเปิดเกมได้เลย", savedN];
-                    if (otherN.length) msg = [msg stringByAppendingFormat:@"\n\nไฟล์อื่นลง Mods:\n%@", otherN];
+                    NSString* msg = [NSString stringWithFormat:PESTr(@"%@\nเซฟเดิม (ถ้ามี) เก็บไว้เป็น .bak\nเปิดเกมได้เลย"), savedN];
+                    if (otherN.length) msg = [msg stringByAppendingFormat:PESTr(@"\n\nไฟล์อื่นลง Mods:\n%@"), otherN];
                     if ([reportN containsString:@"cut short"])
-                        msg = [msg stringByAppendingString:@"\n\n⚠️ ไฟล์เซฟไม่ครบ (ขาดท้ายไฟล์) แอพเติมส่วนที่ขาดให้แล้ว ถ้าเกมบอกว่าเซฟเสีย ให้หาไฟล์ที่ครบมาใส่ใหม่"];
-                    [self patchAlert:@"ติดตั้งไฟล์เซฟแล้ว ✓" message:msg];
+                        msg = [msg stringByAppendingString:PESTr(@"\n\n⚠️ ไฟล์เซฟไม่ครบ (ขาดท้ายไฟล์) แอพเติมส่วนที่ขาดให้แล้ว ถ้าเกมบอกว่าเซฟเสีย ให้หาไฟล์ที่ครบมาใส่ใหม่")];
+                    [self patchAlert:PESTr(@"ติดตั้งไฟล์เซฟแล้ว ✓") message:msg];
                 } else if (imported > 0) {
-                    [self patchAlert:@"ไม่พบไฟล์เซฟ"
-                        message:[NSString stringWithFormat:@"ไฟล์ที่เลือกถูกลงใน Mods แทน:\n%@\nไฟล์เซฟต้องชื่อ EDIT00000000 หรือเป็นแพ็กเกจเซฟ Xbox 360", otherN]];
+                    [self patchAlert:PESTr(@"ไม่พบไฟล์เซฟ")
+                        message:[NSString stringWithFormat:PESTr(@"ไฟล์ที่เลือกถูกลงใน Mods แทน:\n%@\nไฟล์เซฟต้องชื่อ EDIT00000000 หรือเป็นแพ็กเกจเซฟ Xbox 360"), otherN]];
                 } else {
-                    NSString* why = reportN.length ? reportN : @"ดูรายละเอียดใน PES2018/SaveInbox/imported.txt";
+                    NSString* why = reportN.length ? reportN : PESTr(@"ดูรายละเอียดใน PES2018/SaveInbox/imported.txt");
                     if ([reportN containsString:@"cut short"])
-                        why = [@"ไฟล์ไม่ครบ (น่าจะโหลดหรือคัดลอกมาไม่สุด) ลองโหลดไฟล์ใหม่อีกครั้ง\n\n" stringByAppendingString:reportN];
-                    [self patchAlert:@"ติดตั้งไม่สำเร็จ" message:why];
+                        why = [PESTr(@"ไฟล์ไม่ครบ (น่าจะโหลดหรือคัดลอกมาไม่สุด) ลองโหลดไฟล์ใหม่อีกครั้ง\n\n") stringByAppendingString:reportN];
+                    [self patchAlert:PESTr(@"ติดตั้งไม่สำเร็จ") message:why];
                 }
             }];
         });
@@ -3114,7 +3117,7 @@ static NSString* const kStoreBase = @"https://raw.githubusercontent.com/jamesmit
 {
     if (!self.isViewLoaded || !self.view.window || self.presentedViewController) return;
     if (_downloadManager.isRunning || g_installing.load()) {
-        [self patchAlert:@"กำลังดาวน์โหลดอื่นอยู่" message:@"รอให้การดาวน์โหลด/ติดตั้งที่ค้างอยู่เสร็จก่อนนะครับ"];
+        [self patchAlert:PESTr(@"กำลังดาวน์โหลดอื่นอยู่") message:PESTr(@"รอให้การดาวน์โหลด/ติดตั้งที่ค้างอยู่เสร็จก่อนนะครับ")];
         return;
     }
     [self fetchStoreList:@"patches.json" then:^(NSArray<NSDictionary*>* list) {
@@ -3144,10 +3147,10 @@ static NSString* const kStoreBase = @"https://raw.githubusercontent.com/jamesmit
         [root.topAnchor constraintEqualToAnchor:page.view.safeAreaLayoutGuide.topAnchor constant:18],
         [root.bottomAnchor constraintEqualToAnchor:page.view.safeAreaLayoutGuide.bottomAnchor constant:-14]
     ]];
-    UILabel* title = [UILabel new]; title.text = @"คลังดาวน์โหลดแพทช์";
+    UILabel* title = [UILabel new]; title.text = PESTr(@"คลังดาวน์โหลดแพทช์");
     title.textColor = UIColor.whiteColor; title.font = [UIFont systemFontOfSize:25 weight:UIFontWeightBold];
     [root addArrangedSubview:title];
-    UILabel* hint = [UILabel new]; hint.text = @"เลือกแพทช์ที่ต้องการ ระบบจะดาวน์โหลดและติดตั้งให้อัตโนมัติ";
+    UILabel* hint = [UILabel new]; hint.text = PESTr(@"เลือกแพทช์ที่ต้องการ ระบบจะดาวน์โหลดและติดตั้งให้อัตโนมัติ");
     hint.textColor = [UIColor colorWithWhite:0.78 alpha:1]; hint.font = [UIFont systemFontOfSize:14];
     hint.numberOfLines = 0; [root addArrangedSubview:hint];
     UIScrollView* scroll = [UIScrollView new]; scroll.alwaysBounceVertical = YES; scroll.translatesAutoresizingMaskIntoConstraints = NO;
@@ -3165,7 +3168,7 @@ static NSString* const kStoreBase = @"https://raw.githubusercontent.com/jamesmit
     for (NSDictionary* patch in [self patchCatalog]) {
         NSString* key = [@"installed_patch_" stringByAppendingString:patch[@"id"]];
         BOOL installed = [ud boolForKey:key];
-        NSString* prefix = installed ? @"✓  ติดตั้งแล้ว · โหลดซ้ำได้" : @"⬇  ดาวน์โหลดและติดตั้ง";
+        NSString* prefix = installed ? PESTr(@"✓  ติดตั้งแล้ว · โหลดซ้ำได้") : PESTr(@"⬇  ดาวน์โหลดและติดตั้ง");
         NSString* text = [NSString stringWithFormat:@"%@\n%@\n%@", prefix, patch[@"name"], patch[@"desc"] ?: @""];
         UIButton* button = [UIButton buttonWithType:UIButtonTypeSystem];
         button.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
@@ -3183,12 +3186,12 @@ static NSString* const kStoreBase = @"https://raw.githubusercontent.com/jamesmit
     }
     if ([self patchCatalog].count == 0) {
         UILabel* none = [UILabel new]; none.numberOfLines = 0;
-        none.text = @"ยังไม่มีแพทช์สำหรับ PES 2018 ในคลังตอนนี้\nระหว่างนี้ลงแพทช์เองได้ที่ ไฟล์เกม › นำเข้า MOD / PATCH";
+        none.text = PESTr(@"ยังไม่มีแพทช์สำหรับ PES 2018 ในคลังตอนนี้\nระหว่างนี้ลงแพทช์เองได้ที่ ไฟล์เกม › นำเข้า MOD / PATCH");
         none.textColor = [UIColor colorWithWhite:0.78 alpha:1]; none.font = [UIFont systemFontOfSize:16 weight:UIFontWeightMedium];
         [rows addArrangedSubview:none];
     }
     UIButton* close = [UIButton buttonWithType:UIButtonTypeSystem];
-    [close setTitle:@"ปิด" forState:UIControlStateNormal]; [close setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    [close setTitle:PESTr(@"ปิด") forState:UIControlStateNormal]; [close setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
     PESStyleClose(close); close.layer.cornerRadius = 11;
     [close.heightAnchor constraintEqualToConstant:48].active = YES;
     [close addAction:[UIAction actionWithHandler:^(__kindof UIAction* action) {
@@ -3213,11 +3216,11 @@ static NSString* const kStoreBase = @"https://raw.githubusercontent.com/jamesmit
 {
     if (!self.isViewLoaded || !self.view.window || self.presentedViewController) return;
     if (g_started.load()) {
-        [self patchAlert:@"เกมกำลังเล่นอยู่" message:@"ปิดเกมให้สนิทแล้วเปิดแอพใหม่ ก่อนติดตั้งไฟล์เซฟนะครับ"];
+        [self patchAlert:PESTr(@"เกมกำลังเล่นอยู่") message:PESTr(@"ปิดเกมให้สนิทแล้วเปิดแอพใหม่ ก่อนติดตั้งไฟล์เซฟนะครับ")];
         return;
     }
     if (_downloadManager.isRunning || g_installing.load()) {
-        [self patchAlert:@"กำลังดาวน์โหลดอื่นอยู่" message:@"รอให้ดาวน์โหลด/ติดตั้งที่ค้างอยู่เสร็จก่อนนะครับ"];
+        [self patchAlert:PESTr(@"กำลังดาวน์โหลดอื่นอยู่") message:PESTr(@"รอให้ดาวน์โหลด/ติดตั้งที่ค้างอยู่เสร็จก่อนนะครับ")];
         return;
     }
     UIViewController* page = [UIViewController new];
@@ -3232,10 +3235,10 @@ static NSString* const kStoreBase = @"https://raw.githubusercontent.com/jamesmit
         [root.trailingAnchor constraintEqualToAnchor:page.view.safeAreaLayoutGuide.trailingAnchor constant:-20],
         [root.centerYAnchor constraintEqualToAnchor:page.view.centerYAnchor]
     ]];
-    UILabel* title = [UILabel new]; title.text = @"ดาวน์โหลด / ติดตั้งไฟล์เซฟ";
+    UILabel* title = [UILabel new]; title.text = PESTr(@"ดาวน์โหลด / ติดตั้งไฟล์เซฟ");
     title.textColor = UIColor.whiteColor; title.font = [UIFont systemFontOfSize:24 weight:UIFontWeightBold];
     [root addArrangedSubview:title];
-    UILabel* detail = [UILabel new]; detail.text = @"ไฟล์เซฟ / Option File สำหรับ PES 2018 จะติดตั้งลงโฟลเดอร์ saves อัตโนมัติ";
+    UILabel* detail = [UILabel new]; detail.text = PESTr(@"ไฟล์เซฟ / Option File สำหรับ PES 2018 จะติดตั้งลงโฟลเดอร์ saves อัตโนมัติ");
     detail.textColor = [UIColor colorWithWhite:0.78 alpha:1]; detail.font = [UIFont systemFontOfSize:14];
     detail.numberOfLines = 0; [root addArrangedSubview:detail];
     for (NSDictionary* savePatch in _storeSaves ?: @[]) {
@@ -3244,7 +3247,7 @@ static NSString* const kStoreBase = @"https://raw.githubusercontent.com/jamesmit
         download.contentEdgeInsets = UIEdgeInsetsMake(16, 16, 16, 16); download.titleLabel.numberOfLines = 0;
         download.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
         [download setTitle:[NSString stringWithFormat:@"⬇  %@\n%@", savePatch[@"name"],
-            [savePatch[@"desc"] isKindOfClass:NSString.class] ? savePatch[@"desc"] : @"ดาวน์โหลดแล้วติดตั้งให้อัตโนมัติ"] forState:UIControlStateNormal];
+            [savePatch[@"desc"] isKindOfClass:NSString.class] ? savePatch[@"desc"] : PESTr(@"ดาวน์โหลดแล้วติดตั้งให้อัตโนมัติ")] forState:UIControlStateNormal];
         [download setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
         download.backgroundColor = PESCardBG(); download.layer.cornerRadius = 13;
         download.layer.borderWidth = 1; download.layer.borderColor = PESCardBorder().CGColor;
@@ -3258,12 +3261,12 @@ static NSString* const kStoreBase = @"https://raw.githubusercontent.com/jamesmit
     }
     if (!_storeSaves.count) {
         UILabel* none = [UILabel new]; none.numberOfLines = 0;
-        none.text = @"ยังไม่มีไฟล์เซฟ PES 2018 ในคลังตอนนี้ · เลือกไฟล์เซฟของคุณเองได้ด้านล่าง";
+        none.text = PESTr(@"ยังไม่มีไฟล์เซฟ PES 2018 ในคลังตอนนี้ · เลือกไฟล์เซฟของคุณเองได้ด้านล่าง");
         none.textColor = [UIColor colorWithWhite:0.78 alpha:1]; none.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
         [root addArrangedSubview:none];
     }
     UIButton* local = [UIButton buttonWithType:UIButtonTypeSystem];
-    [local setTitle:@"เลือกไฟล์เซฟจากแอป Files" forState:UIControlStateNormal];
+    [local setTitle:PESTr(@"เลือกไฟล์เซฟจากแอป Files") forState:UIControlStateNormal];
     [local setTitleColor:UIColor.whiteColor forState:UIControlStateNormal]; local.backgroundColor = PESCardBG(); local.layer.borderWidth = 1; local.layer.borderColor = PESCardBorder().CGColor;
     local.layer.cornerRadius = 11; [local.heightAnchor constraintEqualToConstant:48].active = YES;
     [local addAction:[UIAction actionWithHandler:^(__kindof UIAction* action) {
@@ -3271,7 +3274,7 @@ static NSString* const kStoreBase = @"https://raw.githubusercontent.com/jamesmit
     }] forControlEvents:UIControlEventTouchUpInside];
     [root addArrangedSubview:local];
     UIButton* close = [UIButton buttonWithType:UIButtonTypeSystem];
-    [close setTitle:@"ปิด" forState:UIControlStateNormal]; [close setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    [close setTitle:PESTr(@"ปิด") forState:UIControlStateNormal]; [close setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
     [close.heightAnchor constraintEqualToConstant:44].active = YES;
     [close addAction:[UIAction actionWithHandler:^(__kindof UIAction* action) {
         [page dismissViewControllerAnimated:YES completion:nil];
@@ -3284,7 +3287,7 @@ static NSString* const kStoreBase = @"https://raw.githubusercontent.com/jamesmit
 {
     if ([p[@"files"] isKindOfClass:NSArray.class]) { [self startPatchFiles:p index:0]; return; }
     NSURL* url = [NSURL URLWithString:p[@"url"]];
-    if (!url) { [self patchAlert:@"ลิงก์ไม่ถูกต้อง" message:p[@"name"]]; return; }
+    if (!url) { [self patchAlert:PESTr(@"ลิงก์ไม่ถูกต้อง") message:p[@"name"]]; return; }
     if (!_downloadManager) _downloadManager = [PESDownloadManager sharedManager];
 
     // The download folder (PatchInbox — iOS forbids the app writing Documents/Inbox).
@@ -3295,9 +3298,9 @@ static NSString* const kStoreBase = @"https://raw.githubusercontent.com/jamesmit
 
     auto cancel = std::make_shared<std::atomic<bool>>(false);
     UIAlertController* prog = [UIAlertController
-        alertControllerWithTitle:[NSString stringWithFormat:@"กำลังดาวน์โหลด\n%@", p[@"name"]]
-        message:@"เริ่มดาวน์โหลด… (หลายสาย)" preferredStyle:UIAlertControllerStyleAlert];
-    [prog addAction:[UIAlertAction actionWithTitle:@"ยกเลิก" style:UIAlertActionStyleCancel
+        alertControllerWithTitle:[NSString stringWithFormat:PESTr(@"กำลังดาวน์โหลด\n%@"), p[@"name"]]
+        message:PESTr(@"เริ่มดาวน์โหลด… (หลายสาย)") preferredStyle:UIAlertControllerStyleAlert];
+    [prog addAction:[UIAlertAction actionWithTitle:PESTr(@"ยกเลิก") style:UIAlertActionStyleCancel
         handler:^(UIAlertAction* _){ cancel->store(true); [self->_downloadManager cancel]; }]];
     [self presentViewController:prog animated:YES completion:nil];
 
@@ -3325,10 +3328,10 @@ static NSString* const kStoreBase = @"https://raw.githubusercontent.com/jamesmit
                     NSString* tot = [NSByteCountFormatter stringFromByteCount:int64_t(total) countStyle:NSByteCountFormatterCountStyleFile];
                     double pct = total ? 100.0 * double(received) / double(total) : 0;
                     if (speed > 0)
-                        prog.message = [NSString stringWithFormat:@"%.0f%% · %@ / %@ · %.1f MB/s (%d สาย)",
+                        prog.message = [NSString stringWithFormat:PESTr(@"%.0f%% · %@ / %@ · %.1f MB/s (%d สาย)"),
                             pct, got, tot, speed / 1048576.0, streams];
                     else
-                        prog.message = [NSString stringWithFormat:@"%.0f%% · %@ / %@ (%d สาย)", pct, got, tot, streams];
+                        prog.message = [NSString stringWithFormat:PESTr(@"%.0f%% · %@ / %@ (%d สาย)"), pct, got, tot, streams];
                 });
             }, why);
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -3375,7 +3378,7 @@ static NSString* const kStoreBase = @"https://raw.githubusercontent.com/jamesmit
     NSURL* url = [NSURL URLWithString:f[@"url"]];
     NSString* name = f[@"name"];
     if (!url || name.length == 0 || [name containsString:@"/"]) {
-        [self patchAlert:@"ลิงก์ไม่ถูกต้อง" message:name ?: p[@"name"]];
+        [self patchAlert:PESTr(@"ลิงก์ไม่ถูกต้อง") message:name ?: p[@"name"]];
         return;
     }
     if (!_downloadManager) _downloadManager = [PESDownloadManager sharedManager];
@@ -3385,10 +3388,10 @@ static NSString* const kStoreBase = @"https://raw.githubusercontent.com/jamesmit
 
     auto cancel = std::make_shared<std::atomic<bool>>(false);
     UIAlertController* prog = [UIAlertController
-        alertControllerWithTitle:[NSString stringWithFormat:@"กำลังดาวน์โหลด %@\nไฟล์ %lu/%lu · %@",
+        alertControllerWithTitle:[NSString stringWithFormat:PESTr(@"กำลังดาวน์โหลด %@\nไฟล์ %lu/%lu · %@"),
             p[@"name"], (unsigned long)(index + 1), (unsigned long)files.count, name]
-        message:@"เริ่มดาวน์โหลด…" preferredStyle:UIAlertControllerStyleAlert];
-    [prog addAction:[UIAlertAction actionWithTitle:@"ยกเลิก" style:UIAlertActionStyleCancel
+        message:PESTr(@"เริ่มดาวน์โหลด…") preferredStyle:UIAlertControllerStyleAlert];
+    [prog addAction:[UIAlertAction actionWithTitle:PESTr(@"ยกเลิก") style:UIAlertActionStyleCancel
         handler:^(UIAlertAction* _){ cancel->store(true); [self->_downloadManager cancel]; }]];
     [self presentViewController:prog animated:YES completion:nil];
 
@@ -3413,8 +3416,8 @@ static NSString* const kStoreBase = @"https://raw.githubusercontent.com/jamesmit
                     NSString* tot = [NSByteCountFormatter stringFromByteCount:int64_t(total) countStyle:NSByteCountFormatterCountStyleFile];
                     double pct = total ? 100.0 * double(received) / double(total) : 0;
                     prog.message = speed > 0
-                        ? [NSString stringWithFormat:@"%.0f%% · %@ / %@ · %.1f MB/s (%d สาย)", pct, got, tot, speed / 1048576.0, streams]
-                        : [NSString stringWithFormat:@"%.0f%% · %@ / %@ (%d สาย)", pct, got, tot, streams];
+                        ? [NSString stringWithFormat:PESTr(@"%.0f%% · %@ / %@ · %.1f MB/s (%d สาย)"), pct, got, tot, speed / 1048576.0, streams]
+                        : [NSString stringWithFormat:PESTr(@"%.0f%% · %@ / %@ (%d สาย)"), pct, got, tot, streams];
                 });
             }, why);
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -3433,8 +3436,8 @@ static NSString* const kStoreBase = @"https://raw.githubusercontent.com/jamesmit
                 LOGW("patch-store: %s failed: %s", name.UTF8String, why.c_str());
                 [NSFileManager.defaultManager removeItemAtPath:tmpPath error:nil];
                 [prog dismissViewControllerAnimated:YES completion:^{
-                    [self patchAlert:@"ดาวน์โหลดไม่สำเร็จ"
-                        message:[NSString stringWithFormat:@"%@\n%@\n\nกดโหลดแพทช์นี้อีกครั้ง จะต่อจากไฟล์ที่ค้าง ไฟล์ที่เสร็จแล้วไม่ต้องโหลดใหม่",
+                    [self patchAlert:PESTr(@"ดาวน์โหลดไม่สำเร็จ")
+                        message:[NSString stringWithFormat:PESTr(@"%@\n%@\n\nกดโหลดแพทช์นี้อีกครั้ง จะต่อจากไฟล์ที่ค้าง ไฟล์ที่เสร็จแล้วไม่ต้องโหลดใหม่"),
                                  name, [NSString stringWithUTF8String:why.c_str()] ?: @""]];
                 }];
                 return;
@@ -3472,13 +3475,13 @@ static NSString* const kStoreBase = @"https://raw.githubusercontent.com/jamesmit
 - (void)startPatchDownloadSingle:(NSDictionary*)p
 {
     NSURL* url = [NSURL URLWithString:p[@"url"]];
-    if (!url) { [self patchAlert:@"ลิงก์ไม่ถูกต้อง" message:p[@"name"]]; return; }
+    if (!url) { [self patchAlert:PESTr(@"ลิงก์ไม่ถูกต้อง") message:p[@"name"]]; return; }
     if (!_downloadManager) _downloadManager = [PESDownloadManager sharedManager];
 
     UIAlertController* prog = [UIAlertController
-        alertControllerWithTitle:[NSString stringWithFormat:@"กำลังดาวน์โหลด\n%@", p[@"name"]]
-        message:@"เริ่มดาวน์โหลด…" preferredStyle:UIAlertControllerStyleAlert];
-    [prog addAction:[UIAlertAction actionWithTitle:@"ยกเลิก" style:UIAlertActionStyleCancel
+        alertControllerWithTitle:[NSString stringWithFormat:PESTr(@"กำลังดาวน์โหลด\n%@"), p[@"name"]]
+        message:PESTr(@"เริ่มดาวน์โหลด…") preferredStyle:UIAlertControllerStyleAlert];
+    [prog addAction:[UIAlertAction actionWithTitle:PESTr(@"ยกเลิก") style:UIAlertActionStyleCancel
         handler:^(UIAlertAction* _){ [self->_downloadManager cancel]; }]];
     [self presentViewController:prog animated:YES completion:nil];
 
@@ -3499,8 +3502,8 @@ static NSString* const kStoreBase = @"https://raw.githubusercontent.com/jamesmit
         dispatch_async(dispatch_get_main_queue(), ^{
             [prog dismissViewControllerAnimated:YES completion:^{
                 if (error || !fileURL) {
-                    [self patchAlert:@"ดาวน์โหลดไม่สำเร็จ"
-                        message:(error.localizedDescription ?: @"ไม่พบไฟล์ที่ดาวน์โหลด")];
+                    [self patchAlert:PESTr(@"ดาวน์โหลดไม่สำเร็จ")
+                        message:(error.localizedDescription ?: PESTr(@"ไม่พบไฟล์ที่ดาวน์โหลด"))];
                     return;
                 }
                 [self installDownloadedPatch:p fileURL:fileURL];
@@ -3535,7 +3538,7 @@ static NSString* const kStoreBase = @"https://raw.githubusercontent.com/jamesmit
             [fm copyItemAtPath:fileURL.path toPath:destPath error:&mvErr];
     }
 
-    UIAlertController* inst = [UIAlertController alertControllerWithTitle:@"กำลังแกะและติดตั้งแพทช์…"
+    UIAlertController* inst = [UIAlertController alertControllerWithTitle:PESTr(@"กำลังแกะและติดตั้งแพทช์…")
         message:p[@"name"] preferredStyle:UIAlertControllerStyleAlert];
     [self presentViewController:inst animated:YES completion:nil];
 
@@ -3556,11 +3559,11 @@ static NSString* const kStoreBase = @"https://raw.githubusercontent.com/jamesmit
                 if (imported > 0) {
                     [NSUserDefaults.standardUserDefaults setBool:YES
                         forKey:[@"installed_patch_" stringByAppendingString:pid]];
-                    [self patchAlert:@"ติดตั้งแพทช์เสร็จแล้ว ✓"
-                        message:@"เปิดเกมได้เลย ถ้าเกมเปิดอยู่ให้ปิดแล้วเปิดใหม่"];
+                    [self patchAlert:PESTr(@"ติดตั้งแพทช์เสร็จแล้ว ✓")
+                        message:PESTr(@"เปิดเกมได้เลย ถ้าเกมเปิดอยู่ให้ปิดแล้วเปิดใหม่")];
                 } else {
-                    [self patchAlert:@"ติดตั้งไม่สำเร็จ"
-                        message:@"ไฟล์ที่ดาวน์โหลดมาไม่ใช่แพทช์ที่นำเข้าได้ (ลองใหม่อีกครั้ง)"];
+                    [self patchAlert:PESTr(@"ติดตั้งไม่สำเร็จ")
+                        message:PESTr(@"ไฟล์ที่ดาวน์โหลดมาไม่ใช่แพทช์ที่นำเข้าได้ (ลองใหม่อีกครั้ง)")];
                 }
             }];
         });
@@ -3578,9 +3581,9 @@ static NSString* const kStoreBase = @"https://raw.githubusercontent.com/jamesmit
         @"PES2018 Launcher v1.0.0 (Thai) · Native iOS Port\n"
          @"by JPCPhone\n\n"
          @"Build %@", build];
-    UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"เกี่ยวกับ PES2018"
+    UIAlertController* alert = [UIAlertController alertControllerWithTitle:PESTr(@"เกี่ยวกับ PES2018")
         message:message preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"ปิด" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:PESTr(@"ปิด") style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 
@@ -3599,11 +3602,11 @@ static NSString* const kStoreBase = @"https://raw.githubusercontent.com/jamesmit
 - (void)pauseGameDownload
 {
     if (!_downloadManager || !_downloadManager.isRunning || _downloadManager.isPaused) {
-        _status.text = @"ไม่มีรายการดาวน์โหลดที่กำลังทำงาน";
+        _status.text = PESTr(@"ไม่มีรายการดาวน์โหลดที่กำลังทำงาน");
         return;
     }
     [_downloadManager pause];
-    _status.text = @"กำลังพักดาวน์โหลดและบันทึกจุดดาวน์โหลด…";
+    _status.text = PESTr(@"กำลังพักดาวน์โหลดและบันทึกจุดดาวน์โหลด…");
     _pauseButton.enabled = NO;
     _resumeButton.enabled = NO; // Resume is enabled only after resume data is safely written.
 }
@@ -3611,29 +3614,29 @@ static NSString* const kStoreBase = @"https://raw.githubusercontent.com/jamesmit
 - (void)resumeGameDownload
 {
     if (!_downloadManager || !_downloadManager.isPaused) {
-        _status.text = @"ไม่มีรายการดาวน์โหลดที่พักไว้";
+        _status.text = PESTr(@"ไม่มีรายการดาวน์โหลดที่พักไว้");
         return;
     }
     [_downloadManager resume];
     if (_downloadManager.isRunning) {
-        _status.text = @"กำลังดาวน์โหลดต่อ…";
+        _status.text = PESTr(@"กำลังดาวน์โหลดต่อ…");
         _pauseButton.enabled = YES;
         _resumeButton.enabled = NO;
     } else {
-        _status.text = @"ดาวน์โหลดต่อไม่ได้ · ข้อมูล Resume อาจหมดอายุหรือเซิร์ฟเวอร์ไม่รองรับ";
+        _status.text = PESTr(@"ดาวน์โหลดต่อไม่ได้ · ข้อมูล Resume อาจหมดอายุหรือเซิร์ฟเวอร์ไม่รองรับ");
     }
 }
 
 - (void)cancelGameDownload
 {
     if (!_downloadManager || (!_downloadManager.isRunning && !_downloadManager.isPaused)) {
-        _status.text = @"ไม่มีรายการดาวน์โหลดให้ยกเลิก";
+        _status.text = PESTr(@"ไม่มีรายการดาวน์โหลดให้ยกเลิก");
         _cancelButton.enabled = NO;
         return;
     }
     [_downloadManager cancel];
     _downloadProgress.progress = 0;
-    _status.text = @"ยกเลิกการดาวน์โหลดแล้ว";
+    _status.text = PESTr(@"ยกเลิกการดาวน์โหลดแล้ว");
     _downloadMainButton.enabled = YES;
     _downloadURLButton.enabled = YES;
     _downloadBackupButton.enabled = YES;
@@ -3659,15 +3662,15 @@ static NSString* const kStoreBase = @"https://raw.githubusercontent.com/jamesmit
     total += size; fileCount++; NSString* lower = name.lowercaseString;
     if ([lower hasSuffix:@".cpk"]) cpk++; if ([lower isEqualToString:@"default.xex"]) hasXex = YES; if ([lower isEqualToString:@"nxeart"]) hasNxeart = YES;
     }
-    NSString* detail = fileCount == 0 ? @"ยังไม่มีไฟล์เกม · ติดตั้งจาก ISO ได้ที่ปุ่มด้านล่าง" :
-        [NSString stringWithFormat:@"สถานะ: %@\ndefault.xex: %@ · CPK: %lu ไฟล์\nทั้งหมด %lu ไฟล์ · %.2f GB",
-        (hasXex && cpk > 0 && hasNxeart) ? @"✓ ไฟล์เกมครบ" : @"ไฟล์เกมยังไม่ครบ", hasXex ? @"พบ" : @"ไม่พบ", (unsigned long)cpk,
+    NSString* detail = fileCount == 0 ? PESTr(@"ยังไม่มีไฟล์เกม · ติดตั้งจาก ISO ได้ที่ปุ่มด้านล่าง") :
+        [NSString stringWithFormat:PESTr(@"สถานะ: %@\ndefault.xex: %@ · CPK: %lu ไฟล์\nทั้งหมด %lu ไฟล์ · %.2f GB"),
+        (hasXex && cpk > 0 && hasNxeart) ? PESTr(@"✓ ไฟล์เกมครบ") : PESTr(@"ไฟล์เกมยังไม่ครบ"), hasXex ? PESTr(@"พบ") : PESTr(@"ไม่พบ"), (unsigned long)cpk,
         (unsigned long)fileCount, double(total) / (1024.0 * 1024.0 * 1024.0)];
-    UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"จัดการไฟล์เกม PES 2018" message:detail preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"นำเข้า / ติดตั้ง ISO" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) { [self chooseGameImage]; }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"นำเข้า MOD / PATCH" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) { [self chooseMods]; }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"จัดการมอด (ดู เปิด/ปิด ลบ)" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) { [self showModManager]; }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"ปิด" style:UIAlertActionStyleCancel handler:nil]];
+    UIAlertController* alert = [UIAlertController alertControllerWithTitle:PESTr(@"จัดการไฟล์เกม PES 2018") message:detail preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:PESTr(@"นำเข้า / ติดตั้ง ISO") style:UIAlertActionStyleDefault handler:^(UIAlertAction*) { [self chooseGameImage]; }]];
+    [alert addAction:[UIAlertAction actionWithTitle:PESTr(@"นำเข้า MOD / PATCH") style:UIAlertActionStyleDefault handler:^(UIAlertAction*) { [self chooseMods]; }]];
+    [alert addAction:[UIAlertAction actionWithTitle:PESTr(@"จัดการมอด (ดู เปิด/ปิด ลบ)") style:UIAlertActionStyleDefault handler:^(UIAlertAction*) { [self showModManager]; }]];
+    [alert addAction:[UIAlertAction actionWithTitle:PESTr(@"ปิด") style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 
@@ -3710,10 +3713,10 @@ static NSString* PESSizeText(unsigned long long n)
     }
     for (NSString* n in [[fm contentsOfDirectoryAtPath:off error:nil] ?: @[] sortedArrayUsingSelector:@selector(localizedStandardCompare:)])
         if (![n hasPrefix:@"."]) [disabled addObject:n];
-    NSString* msg = (on.count + disabled.count) == 0 ? @"ยังไม่มีมอด · นำเข้าได้จากปุ่ม นำเข้า MOD / PATCH หรือเมนูแพทช์" :
-        [NSString stringWithFormat:@"เปิดอยู่ %lu · ปิดอยู่ %lu\nแตะชื่อมอดเพื่อเปิด/ปิด หรือลบ\nมอดที่ปิดจะไม่ถูกโหลดในเกม",
+    NSString* msg = (on.count + disabled.count) == 0 ? PESTr(@"ยังไม่มีมอด · นำเข้าได้จากปุ่ม นำเข้า MOD / PATCH หรือเมนูแพทช์") :
+        [NSString stringWithFormat:PESTr(@"เปิดอยู่ %lu · ปิดอยู่ %lu\nแตะชื่อมอดเพื่อเปิด/ปิด หรือลบ\nมอดที่ปิดจะไม่ถูกโหลดในเกม"),
             (unsigned long)on.count, (unsigned long)disabled.count];
-    UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"จัดการมอด" message:msg preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController* alert = [UIAlertController alertControllerWithTitle:PESTr(@"จัดการมอด") message:msg preferredStyle:UIAlertControllerStyleAlert];
     for (NSString* n in on) {
         NSString* full = [mods stringByAppendingPathComponent:n]; BOOL dir = NO; [fm fileExistsAtPath:full isDirectory:&dir];
         NSString* title = [NSString stringWithFormat:@"✓ %@%@ · %@", dir ? @"📁 " : @"", n, PESSizeText(PESModSize(full))];
@@ -3721,10 +3724,10 @@ static NSString* PESSizeText(unsigned long long n)
     }
     for (NSString* n in disabled) {
         NSString* full = [off stringByAppendingPathComponent:n]; BOOL dir = NO; [fm fileExistsAtPath:full isDirectory:&dir];
-        NSString* title = [NSString stringWithFormat:@"○ %@%@ · %@ (ปิด)", dir ? @"📁 " : @"", n, PESSizeText(PESModSize(full))];
+        NSString* title = [NSString stringWithFormat:PESTr(@"○ %@%@ · %@ (ปิด)"), dir ? @"📁 " : @"", n, PESSizeText(PESModSize(full))];
         [alert addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction*) { [self modActions:n path:full enabled:NO]; }]];
     }
-    [alert addAction:[UIAlertAction actionWithTitle:@"ปิด" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:PESTr(@"ปิด") style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 
@@ -3733,18 +3736,18 @@ static NSString* PESSizeText(unsigned long long n)
     NSString* mods = [NSString stringWithUTF8String:g_modsFolder.c_str()];
     NSString* off = [mods stringByAppendingPathComponent:@".disabled"];
     UIAlertController* alert = [UIAlertController alertControllerWithTitle:name
-        message:enabled ? @"มอดนี้เปิดอยู่ เกมจะโหลดไฟล์นี้แทนไฟล์เดิม" : @"มอดนี้ปิดอยู่ เกมใช้ไฟล์เดิมของเกม"
+        message:enabled ? PESTr(@"มอดนี้เปิดอยู่ เกมจะโหลดไฟล์นี้แทนไฟล์เดิม") : PESTr(@"มอดนี้ปิดอยู่ เกมใช้ไฟล์เดิมของเกม")
         preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:enabled ? @"ปิดมอดนี้" : @"เปิดมอดนี้" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+    [alert addAction:[UIAlertAction actionWithTitle:enabled ? PESTr(@"ปิดมอดนี้") : PESTr(@"เปิดมอดนี้") style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
         NSFileManager* fm = NSFileManager.defaultManager;
         NSString* destDir = enabled ? off : mods;
         [fm createDirectoryAtPath:destDir withIntermediateDirectories:YES attributes:nil error:nil];
         NSString* dest = [destDir stringByAppendingPathComponent:name];
         NSError* err = nil;
         if ([fm fileExistsAtPath:dest]) {
-            UIAlertController* a = [UIAlertController alertControllerWithTitle:@"มีชื่อนี้อยู่แล้ว"
-                message:@"มีมอดชื่อเดียวกันอีกฝั่ง ลบตัวใดตัวหนึ่งก่อน" preferredStyle:UIAlertControllerStyleAlert];
-            [a addAction:[UIAlertAction actionWithTitle:@"ตกลง" style:UIAlertActionStyleCancel handler:^(UIAlertAction*) { [self showModManager]; }]];
+            UIAlertController* a = [UIAlertController alertControllerWithTitle:PESTr(@"มีชื่อนี้อยู่แล้ว")
+                message:PESTr(@"มีมอดชื่อเดียวกันอีกฝั่ง ลบตัวใดตัวหนึ่งก่อน") preferredStyle:UIAlertControllerStyleAlert];
+            [a addAction:[UIAlertAction actionWithTitle:PESTr(@"ตกลง") style:UIAlertActionStyleCancel handler:^(UIAlertAction*) { [self showModManager]; }]];
             [self presentViewController:a animated:YES completion:nil];
             return;
         }
@@ -3752,19 +3755,19 @@ static NSString* PESSizeText(unsigned long long n)
         else LOGI("mods: %s %s", enabled ? "disabled" : "enabled", name.UTF8String);
         [self showModManager];
     }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"ลบมอดนี้" style:UIAlertActionStyleDestructive handler:^(UIAlertAction*) {
-        UIAlertController* c = [UIAlertController alertControllerWithTitle:@"ลบมอด?"
-            message:[NSString stringWithFormat:@"%@ จะถูกลบออกจากเครื่อง กู้คืนไม่ได้", name] preferredStyle:UIAlertControllerStyleAlert];
-        [c addAction:[UIAlertAction actionWithTitle:@"ลบ" style:UIAlertActionStyleDestructive handler:^(UIAlertAction*) {
+    [alert addAction:[UIAlertAction actionWithTitle:PESTr(@"ลบมอดนี้") style:UIAlertActionStyleDestructive handler:^(UIAlertAction*) {
+        UIAlertController* c = [UIAlertController alertControllerWithTitle:PESTr(@"ลบมอด?")
+            message:[NSString stringWithFormat:PESTr(@"%@ จะถูกลบออกจากเครื่อง กู้คืนไม่ได้"), name] preferredStyle:UIAlertControllerStyleAlert];
+        [c addAction:[UIAlertAction actionWithTitle:PESTr(@"ลบ") style:UIAlertActionStyleDestructive handler:^(UIAlertAction*) {
             NSError* err = nil;
             if (![NSFileManager.defaultManager removeItemAtPath:path error:&err]) LOGW("mods: could not delete %s: %s", name.UTF8String, err.localizedDescription.UTF8String);
             else LOGI("mods: deleted %s", name.UTF8String);
             [self showModManager];
         }]];
-        [c addAction:[UIAlertAction actionWithTitle:@"ยกเลิก" style:UIAlertActionStyleCancel handler:^(UIAlertAction*) { [self showModManager]; }]];
+        [c addAction:[UIAlertAction actionWithTitle:PESTr(@"ยกเลิก") style:UIAlertActionStyleCancel handler:^(UIAlertAction*) { [self showModManager]; }]];
         [self presentViewController:c animated:YES completion:nil];
     }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"กลับ" style:UIAlertActionStyleCancel handler:^(UIAlertAction*) { [self showModManager]; }]];
+    [alert addAction:[UIAlertAction actionWithTitle:PESTr(@"กลับ") style:UIAlertActionStyleCancel handler:^(UIAlertAction*) { [self showModManager]; }]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 
@@ -3806,9 +3809,9 @@ static NSString* PESSizeText(unsigned long long n)
 - (void)openDownloadPopup:(NSURL*)url
 {
     if (g_started.load() || g_installing.load() || _downloadManager.isRunning) {
-        UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"ยังไม่สามารถเปิดดาวน์โหลดได้"
-            message:@"กรุณารอให้การติดตั้งหรือดาวน์โหลดปัจจุบันเสร็จ หรือยกเลิกงานเดิมก่อน" preferredStyle:UIAlertControllerStyleAlert];
-        [alert addAction:[UIAlertAction actionWithTitle:@"ตกลง" style:UIAlertActionStyleDefault handler:nil]];
+        UIAlertController* alert = [UIAlertController alertControllerWithTitle:PESTr(@"ยังไม่สามารถเปิดดาวน์โหลดได้")
+            message:PESTr(@"กรุณารอให้การติดตั้งหรือดาวน์โหลดปัจจุบันเสร็จ หรือยกเลิกงานเดิมก่อน") preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:PESTr(@"ตกลง") style:UIAlertActionStyleDefault handler:nil]];
         [self presentViewController:alert animated:YES completion:nil];
         return;
     }
@@ -3834,7 +3837,7 @@ static NSString* PESSizeText(unsigned long long n)
 {
     if (g_started.load() || g_installing.load()) return;
     _launcher.hidden = NO;
-    _status.text = @"กำลังตรวจว่าเซิร์ฟเวอร์รองรับการติดตั้งระหว่างดาวน์โหลดไหม…";
+    _status.text = PESTr(@"กำลังตรวจว่าเซิร์ฟเวอร์รองรับการติดตั้งระหว่างดาวน์โหลดไหม…");
     _downloadMainButton.enabled = NO;
     _downloadURLButton.enabled = NO;
     _downloadBackupButton.enabled = NO;
@@ -3867,10 +3870,10 @@ static NSString* PESSizeText(unsigned long long n)
         std::lock_guard lock(g_installLock);
         g_installText = "กำลังดาวน์โหลดและติดตั้งไปพร้อมกัน · เปิดแอปค้างไว้จนเสร็จ";
     }
-    _status.text = @"กำลังดาวน์โหลดและติดตั้งไปพร้อมกัน · เปิดแอปค้างไว้จนเสร็จ (จอจะไม่ดับเอง)";
+    _status.text = PESTr(@"กำลังดาวน์โหลดและติดตั้งไปพร้อมกัน · เปิดแอปค้างไว้จนเสร็จ (จอจะไม่ดับเอง)");
     _downloadProgress.progress = 0.0f;
     _downloadStatus.hidden = NO;
-    _downloadStatus.text = @"กำลังเริ่ม…";
+    _downloadStatus.text = PESTr(@"กำลังเริ่ม…");
     [_downloadPanel bringSubviewToFront:_downloadStatus];
     [UIApplication.sharedApplication setIdleTimerDisabled:YES];
     // A few seconds more if the player switches away: enough to finish the
@@ -3904,7 +3907,7 @@ static NSString* PESSizeText(unsigned long long n)
         dispatch_async(dispatch_get_main_queue(), ^{
             [UIApplication.sharedApplication setIdleTimerDisabled:NO];
             endBackground();
-            strongSelf->_status.text = ok ? @"ดาวน์โหลดและติดตั้งเกมสำเร็จ · กดเริ่มเกมได้เลย"
+            strongSelf->_status.text = ok ? PESTr(@"ดาวน์โหลดและติดตั้งเกมสำเร็จ · กดเริ่มเกมได้เลย")
                                           : [NSString stringWithUTF8String:g_installText.c_str()];
             strongSelf->_downloadMainButton.enabled = YES;
             strongSelf->_downloadURLButton.enabled = YES;
@@ -3924,7 +3927,7 @@ static NSString* PESSizeText(unsigned long long n)
     if (g_started.load() || g_installing.load()) return;
     if (!_downloadManager) _downloadManager = [PESDownloadManager sharedManager];
     _launcher.hidden = NO;
-    _status.text = @"กำลังเชื่อมต่อเซิร์ฟเวอร์…";
+    _status.text = PESTr(@"กำลังเชื่อมต่อเซิร์ฟเวอร์…");
     _downloadProgress.progress = 0;
     _downloadMainButton.enabled = NO;
     _downloadURLButton.enabled = NO;
@@ -3939,14 +3942,14 @@ static NSString* PESSizeText(unsigned long long n)
             double percent = 100.0 * double(received) / double(expected);
             self->_downloadProgress.progress = (float)std::max(0.0, std::min(1.0, double(received) / double(expected)));
             const double remaining = speed > 0 ? double(expected - received) / speed : 0;
-            self->_downloadStatus.text = [NSString stringWithFormat:@"%.1f%%  ·  %.2f / %.2f GB  ·  %.2f MB/s  ·  เหลือ %.0f วินาที",
+            self->_downloadStatus.text = [NSString stringWithFormat:PESTr(@"%.1f%%  ·  %.2f / %.2f GB  ·  %.2f MB/s  ·  เหลือ %.0f วินาที"),
                 percent, double(received) / 1e9, double(expected) / 1e9, mbps, remaining];
         } else {
-            self->_downloadStatus.text = [NSString stringWithFormat:@"กำลังดาวน์โหลด %.1f MB  ·  %.2f MB/s", mb, mbps];
+            self->_downloadStatus.text = [NSString stringWithFormat:PESTr(@"กำลังดาวน์โหลด %.1f MB  ·  %.2f MB/s"), mb, mbps];
         }
     } completion:^(NSURL* fileURL, NSString* sha256, NSError* error) {
         if (error || !fileURL) {
-            self->_status.text = [NSString stringWithFormat:@"ดาวน์โหลดไม่สำเร็จ\n%@", error.localizedDescription ?: @"ไม่พบไฟล์ที่ดาวน์โหลด"];
+            self->_status.text = [NSString stringWithFormat:PESTr(@"ดาวน์โหลดไม่สำเร็จ\n%@"), error.localizedDescription ?: PESTr(@"ไม่พบไฟล์ที่ดาวน์โหลด")];
             self->_downloadMainButton.enabled = YES;
             self->_downloadURLButton.enabled = YES;
             self->_downloadBackupButton.enabled = YES;
@@ -3963,7 +3966,7 @@ static NSString* PESSizeText(unsigned long long n)
         self->_cancelButton.enabled = NO;
         self->_downloadProgress.progress = 0.0f;
         self->_downloadStatus.hidden = NO;
-        self->_downloadStatus.text = @"ดาวน์โหลดเสร็จแล้ว · กำลังเตรียมติดตั้ง ISO…";
+        self->_downloadStatus.text = PESTr(@"ดาวน์โหลดเสร็จแล้ว · กำลังเตรียมติดตั้ง ISO…");
         [self->_downloadPanel bringSubviewToFront:self->_downloadStatus];
         g_installFailed.store(false);
         g_installing.store(true);
@@ -3983,7 +3986,7 @@ static NSString* PESSizeText(unsigned long long n)
             g_installing.store(false);
             if (!ok) g_installFailed.store(true);
             dispatch_async(dispatch_get_main_queue(), ^{
-                strongSelf->_status.text = ok ? @"ตรวจสอบและติดตั้งเกมสำเร็จ · กลับไปกดเริ่มเกมได้เลย"
+                strongSelf->_status.text = ok ? PESTr(@"ตรวจสอบและติดตั้งเกมสำเร็จ · กลับไปกดเริ่มเกมได้เลย")
                                         : [NSString stringWithUTF8String:g_installText.c_str()];
                 strongSelf->_downloadMainButton.enabled = YES;
                 strongSelf->_downloadURLButton.enabled = YES;
@@ -3997,145 +4000,148 @@ static NSString* PESSizeText(unsigned long long n)
 - (void)showDownloadControls
 {
     if (!_downloadManager) return;
-    UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"ควบคุมการดาวน์โหลด"
-        message:(_downloadManager.isPaused ? @"ดาวน์โหลดถูกพักไว้" : @"กำลังดาวน์โหลด PES 2018")
+    UIAlertController* alert = [UIAlertController alertControllerWithTitle:PESTr(@"ควบคุมการดาวน์โหลด")
+        message:(_downloadManager.isPaused ? PESTr(@"ดาวน์โหลดถูกพักไว้") : PESTr(@"กำลังดาวน์โหลด PES 2018"))
         preferredStyle:UIAlertControllerStyleActionSheet];
     if (_downloadManager.isPaused && _downloadManager.isRunning) {
         // Resume data is still being produced; do not offer Resume until pause completes.
-        alert.message = @"กำลังพักดาวน์โหลดและบันทึกข้อมูลสำหรับดาวน์โหลดต่อ…";
+        alert.message = PESTr(@"กำลังพักดาวน์โหลดและบันทึกข้อมูลสำหรับดาวน์โหลดต่อ…");
     } else if (_downloadManager.isPaused) {
-        [alert addAction:[UIAlertAction actionWithTitle:@"ดาวน์โหลดต่อ" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+        [alert addAction:[UIAlertAction actionWithTitle:PESTr(@"ดาวน์โหลดต่อ") style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
             [self->_downloadManager resume];
             if (self->_downloadManager.isRunning) {
-                self->_status.text = @"กำลังดาวน์โหลดต่อ…";
-                [self->_downloadControlsButton setTitle:@"พัก / ยกเลิกดาวน์โหลด" forState:UIControlStateNormal];
+                self->_status.text = PESTr(@"กำลังดาวน์โหลดต่อ…");
+                [self->_downloadControlsButton setTitle:PESTr(@"พัก / ยกเลิกดาวน์โหลด") forState:UIControlStateNormal];
             } else {
-                self->_status.text = @"ไม่สามารถดาวน์โหลดต่อได้ ข้อมูล Resume อาจหมดอายุหรือเซิร์ฟเวอร์ไม่รองรับ";
+                self->_status.text = PESTr(@"ไม่สามารถดาวน์โหลดต่อได้ ข้อมูล Resume อาจหมดอายุหรือเซิร์ฟเวอร์ไม่รองรับ");
             }
         }]];
     } else if (_downloadManager.isRunning) {
-        [alert addAction:[UIAlertAction actionWithTitle:@"พักดาวน์โหลด" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+        [alert addAction:[UIAlertAction actionWithTitle:PESTr(@"พักดาวน์โหลด") style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
             [self->_downloadManager pause];
-            self->_status.text = @"กำลังพักดาวน์โหลด…";
-            [self->_downloadControlsButton setTitle:@"ดาวน์โหลดต่อ / ยกเลิก" forState:UIControlStateNormal];
+            self->_status.text = PESTr(@"กำลังพักดาวน์โหลด…");
+            [self->_downloadControlsButton setTitle:PESTr(@"ดาวน์โหลดต่อ / ยกเลิก") forState:UIControlStateNormal];
         }]];
     }
-    [alert addAction:[UIAlertAction actionWithTitle:@"ยกเลิกดาวน์โหลด" style:UIAlertActionStyleDestructive handler:^(UIAlertAction*) {
+    [alert addAction:[UIAlertAction actionWithTitle:PESTr(@"ยกเลิกดาวน์โหลด") style:UIAlertActionStyleDestructive handler:^(UIAlertAction*) {
         [self->_downloadManager cancel];
         self->_downloadControlsButton.hidden = YES;
-        self->_status.text = @"ยกเลิกการดาวน์โหลดแล้ว";
+        self->_status.text = PESTr(@"ยกเลิกการดาวน์โหลดแล้ว");
         self->_status.hidden = NO;
     }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"ปิด" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:PESTr(@"ปิด") style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (NSArray<NSDictionary*>*)launcherSettingItemsForCategory:(NSString*)category
 {
     NSArray<NSDictionary*>* items = @[];
-    NSString* heading = @"การตั้งค่า";
+    NSString* heading = PESTr(@"การตั้งค่า");
     if ([category isEqualToString:@"display"]) {
-        heading = @"การแสดงผล";
+        heading = PESTr(@"การแสดงผล");
         items = @[
-            @{@"key":@"resolution", @"title":@"ความละเอียด", @"options":@[
-                @{@"title":@"ประหยัด · 960 × 540", @"value":@"performance"},
+            @{@"key":@"resolution", @"title":PESTr(@"ความละเอียด"), @"options":@[
+                @{@"title":PESTr(@"ประหยัด · 960 × 540"), @"value":@"performance"},
                 @{@"title":@"Native · 1280 × 720", @"value":@"native"},
                 @{@"title":@"Sharp · 720p + FSR", @"value":@"sharp"},
                 @{@"title":@"Supersampling 1.25× · 900p + FSR", @"value":@"ss125"},
                 @{@"title":@"Sharp · 1080p + FSR", @"value":@"fsr1080"}]},
-            @{@"key":@"widescreen", @"title":@"อัตราส่วนเต็มจอ", @"options":@[
-                @{@"title":@"เปิด", @"value":@YES}, @{@"title":@"ปิด", @"value":@NO}]},
-            @{@"key":@"chat_match_banner", @"title":@"แจ้งเตือนแชทระหว่างเตะ", @"options":@[
-                @{@"title":@"เปิด", @"value":@YES}, @{@"title":@"ปิด", @"value":@NO}]}
+            @{@"key":@"widescreen", @"title":PESTr(@"อัตราส่วนเต็มจอ"), @"options":@[
+                @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]},
+            @{@"key":@"app_language", @"title":PESTr(@"ภาษา / Language"), @"options":@[
+                @{@"title":PESTr(@"ภาษาไทย"), @"value":@"th"}, @{@"title":@"English", @"value":@"en"}]},
+            @{@"key":@"chat_match_banner", @"title":PESTr(@"แจ้งเตือนแชทระหว่างเตะ"), @"options":@[
+                @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]}
         ];
     } else if ([category isEqualToString:@"graphics"]) {
-        heading = @"กราฟิก";
+        heading = PESTr(@"กราฟิก");
         items = @[
             @{@"key":@"aa_level", @"title":@"Anti-aliasing", @"options":@[
-                @{@"title":@"ปิด", @"value":@"off"}, @{@"title":@"2×", @"value":@"on"},
+                @{@"title":PESTr(@"ปิด"), @"value":@"off"}, @{@"title":@"2×", @"value":@"on"},
                 @{@"title":@"4×", @"value":@"4"}]},
-            @{@"key":@"fxaa", @"title":@"FXAA ลบขอบหยักเพิ่ม (ใช้คู่กับ 4× ได้)", @"options":@[
-                @{@"title":@"เปิด", @"value":@YES}, @{@"title":@"ปิด", @"value":@NO}]},
-            @{@"key":@"shadow_quality", @"title":@"คุณภาพเงา", @"options":@[
-                @{@"title":@"ปกติ", @"value":@"normal"}, @{@"title":@"คมพิเศษ · กินแรงขึ้น", @"value":@"sharp"}]},
-            @{@"key":@"texture_detail", @"title":@"พื้นผิวระยะไกล", @"options":@[
-                @{@"title":@"ปกติ", @"value":@"normal"}, @{@"title":@"คมขึ้น", @"value":@"sharp"},
-                @{@"title":@"คมมาก", @"value":@"ultra"}]},
-            @{@"key":@"dynamic_res", @"title":@"ปรับความละเอียดอัตโนมัติ", @"options":@[
-                @{@"title":@"เปิด", @"value":@YES}, @{@"title":@"ปิด", @"value":@NO}]},
-            @{@"key":@"crowd", @"title":@"ผู้ชมในสนาม", @"options":@[
-                @{@"title":@"เปิด", @"value":@YES}, @{@"title":@"ปิด · เพิ่มประสิทธิภาพ", @"value":@NO}]},
-            @{@"key":@"launcher_music", @"title":@"เพลงหน้าเมนู (โฟลเดอร์ Music)", @"options":@[
-                @{@"title":@"เปิด", @"value":@YES}, @{@"title":@"ปิด", @"value":@NO}]},
+            @{@"key":@"fxaa", @"title":PESTr(@"FXAA ลบขอบหยักเพิ่ม (ใช้คู่กับ 4× ได้)"), @"options":@[
+                @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]},
+            @{@"key":@"shadow_quality", @"title":PESTr(@"คุณภาพเงา"), @"options":@[
+                @{@"title":PESTr(@"ปกติ"), @"value":@"normal"}, @{@"title":PESTr(@"คมพิเศษ · กินแรงขึ้น"), @"value":@"sharp"}]},
+            @{@"key":@"texture_detail", @"title":PESTr(@"พื้นผิวระยะไกล"), @"options":@[
+                @{@"title":PESTr(@"ปกติ"), @"value":@"normal"}, @{@"title":PESTr(@"คมขึ้น"), @"value":@"sharp"},
+                @{@"title":PESTr(@"คมมาก"), @"value":@"ultra"}]},
+            @{@"key":@"dynamic_res", @"title":PESTr(@"ปรับความละเอียดอัตโนมัติ"), @"options":@[
+                @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]},
+            @{@"key":@"crowd", @"title":PESTr(@"ผู้ชมในสนาม"), @"options":@[
+                @{@"title":PESTr(@"เต็ม"), @"value":@YES}, @{@"title":PESTr(@"ลดจำนวน · ครึ่งหนึ่ง"), @"value":@"reduced"},
+                @{@"title":PESTr(@"ปิด · เพิ่มประสิทธิภาพ"), @"value":@NO}]},
+            @{@"key":@"launcher_music", @"title":PESTr(@"เพลงหน้าเมนู (โฟลเดอร์ Music)"), @"options":@[
+                @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]},
             @{@"key":@"aniso", @"title":@"Texture filtering", @"options":@[
                 @{@"title":@"4×", @"value":@"4"}, @{@"title":@"8×", @"value":@"8"},
                 @{@"title":@"16×", @"value":@"16"}]},
-            @{@"key":@"fsr_sharpness", @"title":@"ความคมชัด FSR", @"options":@[
-                @{@"title":@"นุ่ม", @"value":@"0.8"}, @{@"title":@"ปานกลาง", @"value":@"0.4"},
-                @{@"title":@"คม", @"value":@"0.2"}, @{@"title":@"คมสูงสุด", @"value":@"0"}]},
-            @{@"key":@"colour", @"title":@"สี", @"options":@[
-                @{@"title":@"ธรรมชาติ", @"value":@"natural"}, @{@"title":@"สด", @"value":@"vivid"},
-                @{@"title":@"สดมาก", @"value":@"extra"}]},
-            @{@"key":@"brightness", @"title":@"ความสว่าง", @"options":@[
-                @{@"title":@"มืดลง", @"value":@"darker"}, @{@"title":@"ปกติ", @"value":@"normal"},
-                @{@"title":@"สว่างขึ้น", @"value":@"brighter"}]},
-            @{@"key":@"ball_size", @"title":@"ขนาดลูกฟุตบอล", @"options":@[
-                @{@"title":@"ปกติ", @"value":@"1"}, @{@"title":@"ใหญ่", @"value":@"1.25"},
-                @{@"title":@"ใหญ่ขึ้น", @"value":@"1.5"}, @{@"title":@"ใหญ่มาก", @"value":@"2"}]},
-            @{@"key":@"astc", @"title":@"บีบอัด Texture", @"options":@[
-                @{@"title":@"เปิด", @"value":@YES}, @{@"title":@"ปิด", @"value":@NO}]}
+            @{@"key":@"fsr_sharpness", @"title":PESTr(@"ความคมชัด FSR"), @"options":@[
+                @{@"title":PESTr(@"นุ่ม"), @"value":@"0.8"}, @{@"title":PESTr(@"ปานกลาง"), @"value":@"0.4"},
+                @{@"title":PESTr(@"คม"), @"value":@"0.2"}, @{@"title":PESTr(@"คมสูงสุด"), @"value":@"0"}]},
+            @{@"key":@"colour", @"title":PESTr(@"สี"), @"options":@[
+                @{@"title":PESTr(@"ธรรมชาติ"), @"value":@"natural"}, @{@"title":PESTr(@"สด"), @"value":@"vivid"},
+                @{@"title":PESTr(@"สดมาก"), @"value":@"extra"}]},
+            @{@"key":@"brightness", @"title":PESTr(@"ความสว่าง"), @"options":@[
+                @{@"title":PESTr(@"มืดลง"), @"value":@"darker"}, @{@"title":PESTr(@"ปกติ"), @"value":@"normal"},
+                @{@"title":PESTr(@"สว่างขึ้น"), @"value":@"brighter"}]},
+            @{@"key":@"ball_size", @"title":PESTr(@"ขนาดลูกฟุตบอล"), @"options":@[
+                @{@"title":PESTr(@"ปกติ"), @"value":@"1"}, @{@"title":PESTr(@"ใหญ่"), @"value":@"1.25"},
+                @{@"title":PESTr(@"ใหญ่ขึ้น"), @"value":@"1.5"}, @{@"title":PESTr(@"ใหญ่มาก"), @"value":@"2"}]},
+            @{@"key":@"astc", @"title":PESTr(@"บีบอัด Texture"), @"options":@[
+                @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]}
         ];
     } else if ([category isEqualToString:@"performance"]) {
-        heading = @"ประสิทธิภาพ";
+        heading = PESTr(@"ประสิทธิภาพ");
         items = @[
-            @{@"key":@"quality_preset", @"title":@"พรีเซ็ตคุณภาพกราฟิก", @"options":@[
-                @{@"title":@"ต่ำ · เครื่องสเปกไม่แรง", @"value":@"low"},
-                @{@"title":@"กลาง · สมดุล", @"value":@"medium"},
-                @{@"title":@"สูง · เน้นภาพสวย", @"value":@"high"},
-                @{@"title":@"กำหนดเอง", @"value":@"custom"}]},
-            @{@"key":@"framerate", @"title":@"อัตราเฟรม", @"options":@[
-                @{@"title":@"60 FPS · ลื่นไหล", @"value":@"60"},
-                @{@"title":@"30 FPS · ประหยัดแบต เย็นที่สุด", @"value":@"30"},
-                @{@"title":@"30 FPS + สร้างเฟรมเพิ่ม · ภาพลื่นแบบ 60", @"value":@"30fg"}]},
-            @{@"key":@"thermal_protection", @"title":@"ระบบป้องกันความร้อนอัตโนมัติ", @"options":@[
-                @{@"title":@"เปิด · ลดภาระเมื่อเครื่องร้อน", @"value":@YES},
-                @{@"title":@"ปิด · ใช้ค่ากราฟิกตามปกติ", @"value":@NO}]},
-            @{@"key":@"online_probe", @"title":@"ทดสอบออนไลน์ (เก็บ log)", @"options":@[
-                @{@"title":@"ปิด · เล่นปกติ", @"value":@NO},
-                @{@"title":@"เปิด · ให้เกมลองต่อเซิร์ฟเวอร์ แล้วเก็บ log", @"value":@YES}]},
-            @{@"key":@"show_fps", @"title":@"แสดง FPS", @"options":@[
-                @{@"title":@"เปิด", @"value":@YES}, @{@"title":@"ปิด", @"value":@NO}]},
-            @{@"key":@"show_ball", @"title":@"ปุ่มลูกบอลลอย ⚽", @"options":@[
-                @{@"title":@"เปิด · แสดงระหว่างเล่น", @"value":@YES}, @{@"title":@"ปิด · ซ่อนลูกบอล", @"value":@NO}]},
-            @{@"key":@"fps_top_right", @"title":@"ตำแหน่งตัวเลข FPS", @"options":@[
-                @{@"title":@"มุมซ้ายบน", @"value":@NO}, @{@"title":@"มุมขวาบน", @"value":@YES}]},
-            @{@"key":@"hud_fps_size", @"title":@"ขนาดตัวอักษร FPS", @"options":@[
-                @{@"title":@"เล็ก 10", @"value":@10}, @{@"title":@"ปกติ 11", @"value":@11},
-                @{@"title":@"ใหญ่ 12", @"value":@12}, @{@"title":@"ใหญ่สุด 13", @"value":@13}]},
-            @{@"key":@"hud_thermal_thickness", @"title":@"ความหนาแถบความร้อน", @"options":@[
-                @{@"title":@"บาง 2", @"value":@2}, @{@"title":@"ปกติ 5", @"value":@5},
-                @{@"title":@"หนา 8", @"value":@8}, @{@"title":@"หนามาก 11", @"value":@11}]},
-            @{@"key":@"hud_scale", @"title":@"ขนาดกรอบ HUD", @"options":@[
-                @{@"title":@"เล็กมาก 50%", @"value":@"0.5"}, @{@"title":@"เล็ก 65%", @"value":@"0.65"},
-                @{@"title":@"กลาง 75%", @"value":@"0.75"}, @{@"title":@"ใหญ่ 100%", @"value":@"1.0"}]},
-            @{@"key":@"hud_alpha", @"title":@"ความทึบ HUD", @"options":@[
-                @{@"title":@"จางมาก 30%", @"value":@"0.3"}, @{@"title":@"จาง 50%", @"value":@"0.5"},
-                @{@"title":@"ปกติ 70%", @"value":@"0.7"}, @{@"title":@"ทึบ 100%", @"value":@"1.0"}]}
+            @{@"key":@"quality_preset", @"title":PESTr(@"พรีเซ็ตคุณภาพกราฟิก"), @"options":@[
+                @{@"title":PESTr(@"ต่ำ · เครื่องสเปกไม่แรง"), @"value":@"low"},
+                @{@"title":PESTr(@"กลาง · สมดุล"), @"value":@"medium"},
+                @{@"title":PESTr(@"สูง · เน้นภาพสวย"), @"value":@"high"},
+                @{@"title":PESTr(@"กำหนดเอง"), @"value":@"custom"}]},
+            @{@"key":@"framerate", @"title":PESTr(@"อัตราเฟรม"), @"options":@[
+                @{@"title":PESTr(@"60 FPS · ลื่นไหล"), @"value":@"60"},
+                @{@"title":PESTr(@"30 FPS · ประหยัดแบต เย็นที่สุด"), @"value":@"30"},
+                @{@"title":PESTr(@"30 FPS + สร้างเฟรมเพิ่ม · ภาพลื่นแบบ 60"), @"value":@"30fg"}]},
+            @{@"key":@"thermal_protection", @"title":PESTr(@"ระบบป้องกันความร้อนอัตโนมัติ"), @"options":@[
+                @{@"title":PESTr(@"เปิด · ลดภาระเมื่อเครื่องร้อน"), @"value":@YES},
+                @{@"title":PESTr(@"ปิด · ใช้ค่ากราฟิกตามปกติ"), @"value":@NO}]},
+            @{@"key":@"online_probe", @"title":PESTr(@"ทดสอบออนไลน์ (เก็บ log)"), @"options":@[
+                @{@"title":PESTr(@"ปิด · เล่นปกติ"), @"value":@NO},
+                @{@"title":PESTr(@"เปิด · ให้เกมลองต่อเซิร์ฟเวอร์ แล้วเก็บ log"), @"value":@YES}]},
+            @{@"key":@"show_fps", @"title":PESTr(@"แสดง FPS"), @"options":@[
+                @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]},
+            @{@"key":@"show_ball", @"title":PESTr(@"ปุ่มลูกบอลลอย ⚽"), @"options":@[
+                @{@"title":PESTr(@"เปิด · แสดงระหว่างเล่น"), @"value":@YES}, @{@"title":PESTr(@"ปิด · ซ่อนลูกบอล"), @"value":@NO}]},
+            @{@"key":@"fps_top_right", @"title":PESTr(@"ตำแหน่งตัวเลข FPS"), @"options":@[
+                @{@"title":PESTr(@"มุมซ้ายบน"), @"value":@NO}, @{@"title":PESTr(@"มุมขวาบน"), @"value":@YES}]},
+            @{@"key":@"hud_fps_size", @"title":PESTr(@"ขนาดตัวอักษร FPS"), @"options":@[
+                @{@"title":PESTr(@"เล็ก 10"), @"value":@10}, @{@"title":PESTr(@"ปกติ 11"), @"value":@11},
+                @{@"title":PESTr(@"ใหญ่ 12"), @"value":@12}, @{@"title":PESTr(@"ใหญ่สุด 13"), @"value":@13}]},
+            @{@"key":@"hud_thermal_thickness", @"title":PESTr(@"ความหนาแถบความร้อน"), @"options":@[
+                @{@"title":PESTr(@"บาง 2"), @"value":@2}, @{@"title":PESTr(@"ปกติ 5"), @"value":@5},
+                @{@"title":PESTr(@"หนา 8"), @"value":@8}, @{@"title":PESTr(@"หนามาก 11"), @"value":@11}]},
+            @{@"key":@"hud_scale", @"title":PESTr(@"ขนาดกรอบ HUD"), @"options":@[
+                @{@"title":PESTr(@"เล็กมาก 50%"), @"value":@"0.5"}, @{@"title":PESTr(@"เล็ก 65%"), @"value":@"0.65"},
+                @{@"title":PESTr(@"กลาง 75%"), @"value":@"0.75"}, @{@"title":PESTr(@"ใหญ่ 100%"), @"value":@"1.0"}]},
+            @{@"key":@"hud_alpha", @"title":PESTr(@"ความทึบ HUD"), @"options":@[
+                @{@"title":PESTr(@"จางมาก 30%"), @"value":@"0.3"}, @{@"title":PESTr(@"จาง 50%"), @"value":@"0.5"},
+                @{@"title":PESTr(@"ปกติ 70%"), @"value":@"0.7"}, @{@"title":PESTr(@"ทึบ 100%"), @"value":@"1.0"}]}
         ];
     } else {
-        heading = @"การควบคุม";
+        heading = PESTr(@"การควบคุม");
         items = @[
-            @{@"key":@"haptics", @"title":@"การสั่นตอบสนอง", @"options":@[
-                @{@"title":@"เปิด", @"value":@YES}, @{@"title":@"ปิด", @"value":@NO}]},
-            @{@"key":@"manual_pass", @"title":@"ส่งบอลแบบกำหนดทิศทาง", @"options":@[
-                @{@"title":@"เปิด", @"value":@YES}, @{@"title":@"ปิด", @"value":@NO}]},
-            @{@"key":@"full_pad", @"title":@"แสดงปุ่มควบคุมเต็มรูปแบบ", @"options":@[
-                @{@"title":@"เปิด", @"value":@YES}, @{@"title":@"ปิด", @"value":@NO}]},
-            @{@"key":@"pad_player2", @"title":@"เล่น 2 คน (ปุ่มบนจอ + จอย)", @"options":@[
-                @{@"title":@"ปิด · จอยแทนปุ่มบนจอ", @"value":@NO},
-                @{@"title":@"เปิด · จอยเป็นผู้เล่น 2", @"value":@YES}]},
-            @{@"key":@"pause_on_leave", @"title":@"พักเกมเมื่อสลับแอป", @"options":@[
-                @{@"title":@"เปิด", @"value":@YES}, @{@"title":@"ปิด", @"value":@NO}]}
+            @{@"key":@"haptics", @"title":PESTr(@"การสั่นตอบสนอง"), @"options":@[
+                @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]},
+            @{@"key":@"manual_pass", @"title":PESTr(@"ส่งบอลแบบกำหนดทิศทาง"), @"options":@[
+                @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]},
+            @{@"key":@"full_pad", @"title":PESTr(@"แสดงปุ่มควบคุมเต็มรูปแบบ"), @"options":@[
+                @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]},
+            @{@"key":@"pad_player2", @"title":PESTr(@"เล่น 2 คน (ปุ่มบนจอ + จอย)"), @"options":@[
+                @{@"title":PESTr(@"ปิด · จอยแทนปุ่มบนจอ"), @"value":@NO},
+                @{@"title":PESTr(@"เปิด · จอยเป็นผู้เล่น 2"), @"value":@YES}]},
+            @{@"key":@"pause_on_leave", @"title":PESTr(@"พักเกมเมื่อสลับแอป"), @"options":@[
+                @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]}
         ];
     }
 
@@ -4187,10 +4193,10 @@ static NSString* PESSizeText(unsigned long long n)
         [root.topAnchor constraintEqualToAnchor:page.view.safeAreaLayoutGuide.topAnchor constant:10],
         [root.bottomAnchor constraintEqualToAnchor:page.view.safeAreaLayoutGuide.bottomAnchor constant:-10]
     ]];
-    UILabel* title = [UILabel new]; title.text = @"การตั้งค่า PES 2018";
+    UILabel* title = [UILabel new]; title.text = PESTr(@"การตั้งค่า PES 2018");
     title.font = [UIFont systemFontOfSize:23 * scale weight:UIFontWeightBold]; title.textColor = UIColor.labelColor;
     [root addArrangedSubview:title];
-    UILabel* hint = [UILabel new]; hint.text = @"ปรับทุกหมวดได้ในหน้าเดียว · แตะรายการเพื่อเลือกค่า";
+    UILabel* hint = [UILabel new]; hint.text = PESTr(@"ปรับทุกหมวดได้ในหน้าเดียว · แตะรายการเพื่อเลือกค่า");
     hint.font = [UIFont systemFontOfSize:13 * scale]; hint.textColor = UIColor.secondaryLabelColor;
     [root addArrangedSubview:hint];
     UIScrollView* scroll = [UIScrollView new]; scroll.translatesAutoresizingMaskIntoConstraints = NO; scroll.alwaysBounceVertical = YES;
@@ -4205,10 +4211,10 @@ static NSString* PESSizeText(unsigned long long n)
         [rows.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor]
     ]];
     NSArray* categories = @[
-        @{@"title":@"การแสดงผล", @"key":@"display"},
-        @{@"title":@"กราฟิก", @"key":@"graphics"},
-        @{@"title":@"ประสิทธิภาพ", @"key":@"performance"},
-        @{@"title":@"การควบคุม", @"key":@"controls"}
+        @{@"title":PESTr(@"การแสดงผล"), @"key":@"display"},
+        @{@"title":PESTr(@"กราฟิก"), @"key":@"graphics"},
+        @{@"title":PESTr(@"ประสิทธิภาพ"), @"key":@"performance"},
+        @{@"title":PESTr(@"การควบคุม"), @"key":@"controls"}
     ];
     for (NSDictionary* category in categories) {
         UILabel* section = [UILabel new]; section.text = category[@"title"];
@@ -4217,7 +4223,7 @@ static NSString* PESSizeText(unsigned long long n)
         [rows addArrangedSubview:section];
         for (NSDictionary* item in [self launcherSettingItemsForCategory:category[@"key"]]) {
             id current = [NSUserDefaults.standardUserDefaults objectForKey:item[@"key"]];
-            NSString* selectedTitle = @"ยังไม่กำหนด";
+            NSString* selectedTitle = PESTr(@"ยังไม่กำหนด");
             for (NSDictionary* option in item[@"options"])
                 if (current && [current isEqual:option[@"value"]]) { selectedTitle = option[@"title"]; break; }
             UIButton* button = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -4228,11 +4234,11 @@ static NSString* PESSizeText(unsigned long long n)
             button.contentEdgeInsets = UIEdgeInsetsMake(8 * scale, 12, 8 * scale, 12);
             button.titleLabel.numberOfLines = 2;
             button.titleLabel.font = [UIFont systemFontOfSize:14 * scale weight:UIFontWeightMedium];
-            [button setTitle:[NSString stringWithFormat:@"%@\nปัจจุบัน: %@   ›", item[@"title"], selectedTitle] forState:UIControlStateNormal];
+            [button setTitle:[NSString stringWithFormat:PESTr(@"%@\nปัจจุบัน: %@   ›"), item[@"title"], selectedTitle] forState:UIControlStateNormal];
             [button setTitleColor:UIColor.labelColor forState:UIControlStateNormal];
             [button addAction:[UIAction actionWithHandler:^(__kindof UIAction* action) {
                 UIAlertController* picker = [UIAlertController alertControllerWithTitle:item[@"title"]
-                    message:@"เลือกค่าที่ต้องการ" preferredStyle:UIAlertControllerStyleActionSheet];
+                    message:PESTr(@"เลือกค่าที่ต้องการ") preferredStyle:UIAlertControllerStyleActionSheet];
                 for (NSDictionary* option in item[@"options"]) {
                     NSString* optionTitle = option[@"title"];
                     id optionValue = option[@"value"];
@@ -4244,7 +4250,7 @@ static NSString* PESSizeText(unsigned long long n)
                         for (NSDictionary* refreshCategory in categories) {
                             for (NSDictionary* refreshItem in [self launcherSettingItemsForCategory:refreshCategory[@"key"]]) {
                                 id refreshedValue = [updatedDefaults objectForKey:refreshItem[@"key"]];
-                                NSString* refreshedTitle = @"ยังไม่กำหนด";
+                                NSString* refreshedTitle = PESTr(@"ยังไม่กำหนด");
                                 for (NSDictionary* refreshedOption in refreshItem[@"options"]) {
                                     if (refreshedValue && [refreshedValue isEqual:refreshedOption[@"value"]]) {
                                         refreshedTitle = refreshedOption[@"title"];
@@ -4255,7 +4261,7 @@ static NSString* PESSizeText(unsigned long long n)
                                     if (![candidate isKindOfClass:UIButton.class]) continue;
                                     UIButton* visibleRow = (UIButton*)candidate;
                                     if ([visibleRow.accessibilityIdentifier isEqualToString:refreshItem[@"key"]]) {
-                                        [visibleRow setTitle:[NSString stringWithFormat:@"%@\nปัจจุบัน: %@   ›",
+                                        [visibleRow setTitle:[NSString stringWithFormat:PESTr(@"%@\nปัจจุบัน: %@   ›"),
                                             refreshItem[@"title"], refreshedTitle] forState:UIControlStateNormal];
                                         break;
                                     }
@@ -4264,7 +4270,7 @@ static NSString* PESSizeText(unsigned long long n)
                         }
                     }]];
                 }
-                [picker addAction:[UIAlertAction actionWithTitle:@"ยกเลิก" style:UIAlertActionStyleCancel handler:nil]];
+                [picker addAction:[UIAlertAction actionWithTitle:PESTr(@"ยกเลิก") style:UIAlertActionStyleCancel handler:nil]];
                 if (picker.popoverPresentationController) {
                     picker.popoverPresentationController.sourceView = button;
                     picker.popoverPresentationController.sourceRect = button.bounds;
@@ -4276,7 +4282,7 @@ static NSString* PESSizeText(unsigned long long n)
         }
     }
     UIButton* close = [UIButton buttonWithType:UIButtonTypeSystem];
-    [close setTitle:@"ปิด" forState:UIControlStateNormal];
+    [close setTitle:PESTr(@"ปิด") forState:UIControlStateNormal];
     [close setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
     PESStyleClose(close);
     close.layer.cornerRadius = 10;
@@ -4290,109 +4296,112 @@ static NSString* PESSizeText(unsigned long long n)
 - (void)showLauncherSettingsCategory:(NSString*)category
 {
     NSArray<NSDictionary*>* items = @[];
-    NSString* heading = @"การตั้งค่า";
+    NSString* heading = PESTr(@"การตั้งค่า");
     if ([category isEqualToString:@"display"]) {
-        heading = @"การแสดงผล";
+        heading = PESTr(@"การแสดงผล");
         items = @[
-            @{@"key":@"resolution", @"title":@"ความละเอียด", @"options":@[
-                @{@"title":@"ประหยัด · 960 × 540", @"value":@"performance"},
+            @{@"key":@"resolution", @"title":PESTr(@"ความละเอียด"), @"options":@[
+                @{@"title":PESTr(@"ประหยัด · 960 × 540"), @"value":@"performance"},
                 @{@"title":@"Native · 1280 × 720", @"value":@"native"},
                 @{@"title":@"Sharp · 720p + FSR", @"value":@"sharp"},
                 @{@"title":@"Supersampling 1.25× · 900p + FSR", @"value":@"ss125"},
                 @{@"title":@"Sharp · 1080p + FSR", @"value":@"fsr1080"}]},
-            @{@"key":@"widescreen", @"title":@"อัตราส่วนเต็มจอ", @"options":@[
-                @{@"title":@"เปิด", @"value":@YES}, @{@"title":@"ปิด", @"value":@NO}]},
-            @{@"key":@"chat_match_banner", @"title":@"แจ้งเตือนแชทระหว่างเตะ", @"options":@[
-                @{@"title":@"เปิด", @"value":@YES}, @{@"title":@"ปิด", @"value":@NO}]}
+            @{@"key":@"widescreen", @"title":PESTr(@"อัตราส่วนเต็มจอ"), @"options":@[
+                @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]},
+            @{@"key":@"app_language", @"title":PESTr(@"ภาษา / Language"), @"options":@[
+                @{@"title":PESTr(@"ภาษาไทย"), @"value":@"th"}, @{@"title":@"English", @"value":@"en"}]},
+            @{@"key":@"chat_match_banner", @"title":PESTr(@"แจ้งเตือนแชทระหว่างเตะ"), @"options":@[
+                @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]}
         ];
     } else if ([category isEqualToString:@"graphics"]) {
-        heading = @"กราฟิก";
+        heading = PESTr(@"กราฟิก");
         items = @[
             @{@"key":@"aa_level", @"title":@"Anti-aliasing", @"options":@[
-                @{@"title":@"ปิด", @"value":@"off"}, @{@"title":@"2×", @"value":@"on"},
+                @{@"title":PESTr(@"ปิด"), @"value":@"off"}, @{@"title":@"2×", @"value":@"on"},
                 @{@"title":@"4×", @"value":@"4"}]},
-            @{@"key":@"fxaa", @"title":@"FXAA ลบขอบหยักเพิ่ม (ใช้คู่กับ 4× ได้)", @"options":@[
-                @{@"title":@"เปิด", @"value":@YES}, @{@"title":@"ปิด", @"value":@NO}]},
-            @{@"key":@"shadow_quality", @"title":@"คุณภาพเงา", @"options":@[
-                @{@"title":@"ปกติ", @"value":@"normal"}, @{@"title":@"คมพิเศษ · กินแรงขึ้น", @"value":@"sharp"}]},
-            @{@"key":@"texture_detail", @"title":@"พื้นผิวระยะไกล", @"options":@[
-                @{@"title":@"ปกติ", @"value":@"normal"}, @{@"title":@"คมขึ้น", @"value":@"sharp"},
-                @{@"title":@"คมมาก", @"value":@"ultra"}]},
-            @{@"key":@"dynamic_res", @"title":@"ปรับความละเอียดอัตโนมัติ", @"options":@[
-                @{@"title":@"เปิด", @"value":@YES}, @{@"title":@"ปิด", @"value":@NO}]},
-            @{@"key":@"crowd", @"title":@"ผู้ชมในสนาม", @"options":@[
-                @{@"title":@"เปิด", @"value":@YES}, @{@"title":@"ปิด · เพิ่มประสิทธิภาพ", @"value":@NO}]},
-            @{@"key":@"launcher_music", @"title":@"เพลงหน้าเมนู (โฟลเดอร์ Music)", @"options":@[
-                @{@"title":@"เปิด", @"value":@YES}, @{@"title":@"ปิด", @"value":@NO}]},
+            @{@"key":@"fxaa", @"title":PESTr(@"FXAA ลบขอบหยักเพิ่ม (ใช้คู่กับ 4× ได้)"), @"options":@[
+                @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]},
+            @{@"key":@"shadow_quality", @"title":PESTr(@"คุณภาพเงา"), @"options":@[
+                @{@"title":PESTr(@"ปกติ"), @"value":@"normal"}, @{@"title":PESTr(@"คมพิเศษ · กินแรงขึ้น"), @"value":@"sharp"}]},
+            @{@"key":@"texture_detail", @"title":PESTr(@"พื้นผิวระยะไกล"), @"options":@[
+                @{@"title":PESTr(@"ปกติ"), @"value":@"normal"}, @{@"title":PESTr(@"คมขึ้น"), @"value":@"sharp"},
+                @{@"title":PESTr(@"คมมาก"), @"value":@"ultra"}]},
+            @{@"key":@"dynamic_res", @"title":PESTr(@"ปรับความละเอียดอัตโนมัติ"), @"options":@[
+                @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]},
+            @{@"key":@"crowd", @"title":PESTr(@"ผู้ชมในสนาม"), @"options":@[
+                @{@"title":PESTr(@"เต็ม"), @"value":@YES}, @{@"title":PESTr(@"ลดจำนวน · ครึ่งหนึ่ง"), @"value":@"reduced"},
+                @{@"title":PESTr(@"ปิด · เพิ่มประสิทธิภาพ"), @"value":@NO}]},
+            @{@"key":@"launcher_music", @"title":PESTr(@"เพลงหน้าเมนู (โฟลเดอร์ Music)"), @"options":@[
+                @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]},
             @{@"key":@"aniso", @"title":@"Texture filtering", @"options":@[
                 @{@"title":@"4×", @"value":@"4"}, @{@"title":@"8×", @"value":@"8"},
                 @{@"title":@"16×", @"value":@"16"}]},
-            @{@"key":@"fsr_sharpness", @"title":@"ความคมชัด FSR", @"options":@[
-                @{@"title":@"นุ่ม", @"value":@"0.8"}, @{@"title":@"ปานกลาง", @"value":@"0.4"},
-                @{@"title":@"คม", @"value":@"0.2"}, @{@"title":@"คมสูงสุด", @"value":@"0"}]},
-            @{@"key":@"colour", @"title":@"สี", @"options":@[
-                @{@"title":@"ธรรมชาติ", @"value":@"natural"}, @{@"title":@"สด", @"value":@"vivid"},
-                @{@"title":@"สดมาก", @"value":@"extra"}]},
-            @{@"key":@"brightness", @"title":@"ความสว่าง", @"options":@[
-                @{@"title":@"มืดลง", @"value":@"darker"}, @{@"title":@"ปกติ", @"value":@"normal"},
-                @{@"title":@"สว่างขึ้น", @"value":@"brighter"}]},
-            @{@"key":@"ball_size", @"title":@"ขนาดลูกฟุตบอล", @"options":@[
-                @{@"title":@"ปกติ", @"value":@"1"}, @{@"title":@"ใหญ่", @"value":@"1.25"},
-                @{@"title":@"ใหญ่ขึ้น", @"value":@"1.5"}, @{@"title":@"ใหญ่มาก", @"value":@"2"}]},
-            @{@"key":@"astc", @"title":@"บีบอัด Texture", @"options":@[
-                @{@"title":@"เปิด", @"value":@YES}, @{@"title":@"ปิด", @"value":@NO}]}
+            @{@"key":@"fsr_sharpness", @"title":PESTr(@"ความคมชัด FSR"), @"options":@[
+                @{@"title":PESTr(@"นุ่ม"), @"value":@"0.8"}, @{@"title":PESTr(@"ปานกลาง"), @"value":@"0.4"},
+                @{@"title":PESTr(@"คม"), @"value":@"0.2"}, @{@"title":PESTr(@"คมสูงสุด"), @"value":@"0"}]},
+            @{@"key":@"colour", @"title":PESTr(@"สี"), @"options":@[
+                @{@"title":PESTr(@"ธรรมชาติ"), @"value":@"natural"}, @{@"title":PESTr(@"สด"), @"value":@"vivid"},
+                @{@"title":PESTr(@"สดมาก"), @"value":@"extra"}]},
+            @{@"key":@"brightness", @"title":PESTr(@"ความสว่าง"), @"options":@[
+                @{@"title":PESTr(@"มืดลง"), @"value":@"darker"}, @{@"title":PESTr(@"ปกติ"), @"value":@"normal"},
+                @{@"title":PESTr(@"สว่างขึ้น"), @"value":@"brighter"}]},
+            @{@"key":@"ball_size", @"title":PESTr(@"ขนาดลูกฟุตบอล"), @"options":@[
+                @{@"title":PESTr(@"ปกติ"), @"value":@"1"}, @{@"title":PESTr(@"ใหญ่"), @"value":@"1.25"},
+                @{@"title":PESTr(@"ใหญ่ขึ้น"), @"value":@"1.5"}, @{@"title":PESTr(@"ใหญ่มาก"), @"value":@"2"}]},
+            @{@"key":@"astc", @"title":PESTr(@"บีบอัด Texture"), @"options":@[
+                @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]}
         ];
     } else if ([category isEqualToString:@"performance"]) {
-        heading = @"ประสิทธิภาพ";
+        heading = PESTr(@"ประสิทธิภาพ");
         items = @[
-            @{@"key":@"quality_preset", @"title":@"พรีเซ็ตคุณภาพกราฟิก", @"options":@[
-                @{@"title":@"ต่ำ · เครื่องสเปกไม่แรง", @"value":@"low"},
-                @{@"title":@"กลาง · สมดุล", @"value":@"medium"},
-                @{@"title":@"สูง · เน้นภาพสวย", @"value":@"high"},
-                @{@"title":@"กำหนดเอง", @"value":@"custom"}]},
-            @{@"key":@"framerate", @"title":@"อัตราเฟรม", @"options":@[
-                @{@"title":@"60 FPS · ลื่นไหล", @"value":@"60"},
-                @{@"title":@"30 FPS · ประหยัดแบต เย็นที่สุด", @"value":@"30"},
-                @{@"title":@"30 FPS + สร้างเฟรมเพิ่ม · ภาพลื่นแบบ 60", @"value":@"30fg"}]},
-            @{@"key":@"thermal_protection", @"title":@"ระบบป้องกันความร้อนอัตโนมัติ", @"options":@[
-                @{@"title":@"เปิด · ลดภาระเมื่อเครื่องร้อน", @"value":@YES},
-                @{@"title":@"ปิด · ใช้ค่ากราฟิกตามปกติ", @"value":@NO}]},
-            @{@"key":@"online_probe", @"title":@"ทดสอบออนไลน์ (เก็บ log)", @"options":@[
-                @{@"title":@"ปิด · เล่นปกติ", @"value":@NO},
-                @{@"title":@"เปิด · ให้เกมลองต่อเซิร์ฟเวอร์ แล้วเก็บ log", @"value":@YES}]},
-            @{@"key":@"show_fps", @"title":@"แสดง FPS", @"options":@[
-                @{@"title":@"เปิด", @"value":@YES}, @{@"title":@"ปิด", @"value":@NO}]},
-            @{@"key":@"show_ball", @"title":@"ปุ่มลูกบอลลอย ⚽", @"options":@[
-                @{@"title":@"เปิด · แสดงระหว่างเล่น", @"value":@YES}, @{@"title":@"ปิด · ซ่อนลูกบอล", @"value":@NO}]},
-            @{@"key":@"fps_top_right", @"title":@"ตำแหน่งตัวเลข FPS", @"options":@[
-                @{@"title":@"มุมซ้ายบน", @"value":@NO}, @{@"title":@"มุมขวาบน", @"value":@YES}]},
-            @{@"key":@"hud_fps_size", @"title":@"ขนาดตัวอักษร FPS", @"options":@[
-                @{@"title":@"เล็ก 10", @"value":@10}, @{@"title":@"ปกติ 11", @"value":@11},
-                @{@"title":@"ใหญ่ 12", @"value":@12}, @{@"title":@"ใหญ่สุด 13", @"value":@13}]},
-            @{@"key":@"hud_thermal_thickness", @"title":@"ความหนาแถบความร้อน", @"options":@[
-                @{@"title":@"บาง 2", @"value":@2}, @{@"title":@"ปกติ 5", @"value":@5},
-                @{@"title":@"หนา 8", @"value":@8}, @{@"title":@"หนามาก 11", @"value":@11}]},
-            @{@"key":@"hud_scale", @"title":@"ขนาดกรอบ HUD", @"options":@[
-                @{@"title":@"เล็กมาก 50%", @"value":@"0.5"}, @{@"title":@"เล็ก 65%", @"value":@"0.65"},
-                @{@"title":@"กลาง 75%", @"value":@"0.75"}, @{@"title":@"ใหญ่ 100%", @"value":@"1.0"}]},
-            @{@"key":@"hud_alpha", @"title":@"ความทึบ HUD", @"options":@[
-                @{@"title":@"จางมาก 30%", @"value":@"0.3"}, @{@"title":@"จาง 50%", @"value":@"0.5"},
-                @{@"title":@"ปกติ 70%", @"value":@"0.7"}, @{@"title":@"ทึบ 100%", @"value":@"1.0"}]}
+            @{@"key":@"quality_preset", @"title":PESTr(@"พรีเซ็ตคุณภาพกราฟิก"), @"options":@[
+                @{@"title":PESTr(@"ต่ำ · เครื่องสเปกไม่แรง"), @"value":@"low"},
+                @{@"title":PESTr(@"กลาง · สมดุล"), @"value":@"medium"},
+                @{@"title":PESTr(@"สูง · เน้นภาพสวย"), @"value":@"high"},
+                @{@"title":PESTr(@"กำหนดเอง"), @"value":@"custom"}]},
+            @{@"key":@"framerate", @"title":PESTr(@"อัตราเฟรม"), @"options":@[
+                @{@"title":PESTr(@"60 FPS · ลื่นไหล"), @"value":@"60"},
+                @{@"title":PESTr(@"30 FPS · ประหยัดแบต เย็นที่สุด"), @"value":@"30"},
+                @{@"title":PESTr(@"30 FPS + สร้างเฟรมเพิ่ม · ภาพลื่นแบบ 60"), @"value":@"30fg"}]},
+            @{@"key":@"thermal_protection", @"title":PESTr(@"ระบบป้องกันความร้อนอัตโนมัติ"), @"options":@[
+                @{@"title":PESTr(@"เปิด · ลดภาระเมื่อเครื่องร้อน"), @"value":@YES},
+                @{@"title":PESTr(@"ปิด · ใช้ค่ากราฟิกตามปกติ"), @"value":@NO}]},
+            @{@"key":@"online_probe", @"title":PESTr(@"ทดสอบออนไลน์ (เก็บ log)"), @"options":@[
+                @{@"title":PESTr(@"ปิด · เล่นปกติ"), @"value":@NO},
+                @{@"title":PESTr(@"เปิด · ให้เกมลองต่อเซิร์ฟเวอร์ แล้วเก็บ log"), @"value":@YES}]},
+            @{@"key":@"show_fps", @"title":PESTr(@"แสดง FPS"), @"options":@[
+                @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]},
+            @{@"key":@"show_ball", @"title":PESTr(@"ปุ่มลูกบอลลอย ⚽"), @"options":@[
+                @{@"title":PESTr(@"เปิด · แสดงระหว่างเล่น"), @"value":@YES}, @{@"title":PESTr(@"ปิด · ซ่อนลูกบอล"), @"value":@NO}]},
+            @{@"key":@"fps_top_right", @"title":PESTr(@"ตำแหน่งตัวเลข FPS"), @"options":@[
+                @{@"title":PESTr(@"มุมซ้ายบน"), @"value":@NO}, @{@"title":PESTr(@"มุมขวาบน"), @"value":@YES}]},
+            @{@"key":@"hud_fps_size", @"title":PESTr(@"ขนาดตัวอักษร FPS"), @"options":@[
+                @{@"title":PESTr(@"เล็ก 10"), @"value":@10}, @{@"title":PESTr(@"ปกติ 11"), @"value":@11},
+                @{@"title":PESTr(@"ใหญ่ 12"), @"value":@12}, @{@"title":PESTr(@"ใหญ่สุด 13"), @"value":@13}]},
+            @{@"key":@"hud_thermal_thickness", @"title":PESTr(@"ความหนาแถบความร้อน"), @"options":@[
+                @{@"title":PESTr(@"บาง 2"), @"value":@2}, @{@"title":PESTr(@"ปกติ 5"), @"value":@5},
+                @{@"title":PESTr(@"หนา 8"), @"value":@8}, @{@"title":PESTr(@"หนามาก 11"), @"value":@11}]},
+            @{@"key":@"hud_scale", @"title":PESTr(@"ขนาดกรอบ HUD"), @"options":@[
+                @{@"title":PESTr(@"เล็กมาก 50%"), @"value":@"0.5"}, @{@"title":PESTr(@"เล็ก 65%"), @"value":@"0.65"},
+                @{@"title":PESTr(@"กลาง 75%"), @"value":@"0.75"}, @{@"title":PESTr(@"ใหญ่ 100%"), @"value":@"1.0"}]},
+            @{@"key":@"hud_alpha", @"title":PESTr(@"ความทึบ HUD"), @"options":@[
+                @{@"title":PESTr(@"จางมาก 30%"), @"value":@"0.3"}, @{@"title":PESTr(@"จาง 50%"), @"value":@"0.5"},
+                @{@"title":PESTr(@"ปกติ 70%"), @"value":@"0.7"}, @{@"title":PESTr(@"ทึบ 100%"), @"value":@"1.0"}]}
         ];
     } else {
-        heading = @"การควบคุม";
+        heading = PESTr(@"การควบคุม");
         items = @[
-            @{@"key":@"haptics", @"title":@"การสั่นตอบสนอง", @"options":@[
-                @{@"title":@"เปิด", @"value":@YES}, @{@"title":@"ปิด", @"value":@NO}]},
-            @{@"key":@"manual_pass", @"title":@"ส่งบอลแบบกำหนดทิศทาง", @"options":@[
-                @{@"title":@"เปิด", @"value":@YES}, @{@"title":@"ปิด", @"value":@NO}]},
-            @{@"key":@"full_pad", @"title":@"แสดงปุ่มควบคุมเต็มรูปแบบ", @"options":@[
-                @{@"title":@"เปิด", @"value":@YES}, @{@"title":@"ปิด", @"value":@NO}]},
-            @{@"key":@"pad_player2", @"title":@"เล่น 2 คน (ปุ่มบนจอ + จอย)", @"options":@[
-                @{@"title":@"ปิด · จอยแทนปุ่มบนจอ", @"value":@NO},
-                @{@"title":@"เปิด · จอยเป็นผู้เล่น 2", @"value":@YES}]},
-            @{@"key":@"pause_on_leave", @"title":@"พักเกมเมื่อสลับแอป", @"options":@[
-                @{@"title":@"เปิด", @"value":@YES}, @{@"title":@"ปิด", @"value":@NO}]}
+            @{@"key":@"haptics", @"title":PESTr(@"การสั่นตอบสนอง"), @"options":@[
+                @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]},
+            @{@"key":@"manual_pass", @"title":PESTr(@"ส่งบอลแบบกำหนดทิศทาง"), @"options":@[
+                @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]},
+            @{@"key":@"full_pad", @"title":PESTr(@"แสดงปุ่มควบคุมเต็มรูปแบบ"), @"options":@[
+                @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]},
+            @{@"key":@"pad_player2", @"title":PESTr(@"เล่น 2 คน (ปุ่มบนจอ + จอย)"), @"options":@[
+                @{@"title":PESTr(@"ปิด · จอยแทนปุ่มบนจอ"), @"value":@NO},
+                @{@"title":PESTr(@"เปิด · จอยเป็นผู้เล่น 2"), @"value":@YES}]},
+            @{@"key":@"pause_on_leave", @"title":PESTr(@"พักเกมเมื่อสลับแอป"), @"options":@[
+                @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]}
         ];
     }
 
@@ -4412,7 +4421,7 @@ static NSString* PESSizeText(unsigned long long n)
         [root.bottomAnchor constraintEqualToAnchor:page.view.safeAreaLayoutGuide.bottomAnchor constant:-12 * uiScale]
     ]];
     UIButton* back = [UIButton buttonWithType:UIButtonTypeSystem];
-    [back setTitle:@"‹  ตั้งค่า" forState:UIControlStateNormal]; back.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+    [back setTitle:PESTr(@"‹  ตั้งค่า") forState:UIControlStateNormal]; back.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
     [back setTitleColor:PESLime() forState:UIControlStateNormal];
     [back addAction:[UIAction actionWithHandler:^(__kindof UIAction* action) {
         [self swapPage:page to:^{ [self showLauncherSettings]; }];
@@ -4433,7 +4442,7 @@ static NSString* PESSizeText(unsigned long long n)
     ]];
     NSUserDefaults* defaults = NSUserDefaults.standardUserDefaults;
     for (NSDictionary* item in items) {
-        id current = [defaults objectForKey:item[@"key"]]; NSString* valueTitle = @"ยังไม่กำหนด";
+        id current = [defaults objectForKey:item[@"key"]]; NSString* valueTitle = PESTr(@"ยังไม่กำหนด");
         for (NSDictionary* option in item[@"options"]) if (current && [current isEqual:option[@"value"]]) { valueTitle = option[@"title"]; break; }
         UIButton* row = [UIButton buttonWithType:UIButtonTypeSystem];
         row.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
@@ -4444,7 +4453,7 @@ static NSString* PESSizeText(unsigned long long n)
         row.titleLabel.numberOfLines = 2; row.titleLabel.font = [UIFont systemFontOfSize:16 * uiScale weight:UIFontWeightMedium];
         [row addAction:[UIAction actionWithHandler:^(__kindof UIAction* action) {
             UIAlertController* picker = [UIAlertController alertControllerWithTitle:item[@"title"]
-                message:@"เลือกค่าที่ต้องการ ระบบจะบันทึกให้อัตโนมัติ"
+                message:PESTr(@"เลือกค่าที่ต้องการ ระบบจะบันทึกให้อัตโนมัติ")
                 preferredStyle:UIAlertControllerStyleActionSheet];
             for (NSDictionary* option in item[@"options"]) {
                 id optionValue = option[@"value"];
@@ -4457,7 +4466,7 @@ static NSString* PESSizeText(unsigned long long n)
                          forState:UIControlStateNormal];
                 }]];
             }
-            [picker addAction:[UIAlertAction actionWithTitle:@"ยกเลิก" style:UIAlertActionStyleCancel handler:nil]];
+            [picker addAction:[UIAlertAction actionWithTitle:PESTr(@"ยกเลิก") style:UIAlertActionStyleCancel handler:nil]];
             picker.popoverPresentationController.sourceView = row;
             picker.popoverPresentationController.sourceRect = row.bounds;
             [page presentViewController:picker animated:YES completion:nil];
@@ -4465,7 +4474,7 @@ static NSString* PESSizeText(unsigned long long n)
         [rows addArrangedSubview:row]; [row.heightAnchor constraintGreaterThanOrEqualToConstant:54 * uiScale].active = YES;
     }
     UIButton* close = [UIButton buttonWithType:UIButtonTypeSystem];
-    [close setTitle:@"ปิด" forState:UIControlStateNormal]; [close setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    [close setTitle:PESTr(@"ปิด") forState:UIControlStateNormal]; [close setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
     [close addAction:[UIAction actionWithHandler:^(__kindof UIAction* action) { [page dismissViewControllerAnimated:YES completion:nil]; }] forControlEvents:UIControlEventTouchUpInside];
     [root addArrangedSubview:close];
     [self presentViewController:page animated:!_swappingPage completion:nil];
@@ -4494,6 +4503,14 @@ static NSString* PESSizeText(unsigned long long n)
         [key isEqualToString:@"hud_fps_size"] || [key isEqualToString:@"hud_thermal_thickness"] ||
         [key isEqualToString:@"hud_scale"] || [key isEqualToString:@"hud_alpha"])
         [self viewDidLayoutSubviews];
+    if ([key isEqualToString:@"app_language"]) {
+        UIAlertController* note = [UIAlertController alertControllerWithTitle:PESTr(@"เปลี่ยนภาษาแล้ว")
+            message:PESTr(@"บางหน้าจะเปลี่ยนภาษาหลังเปิดแอพใหม่") preferredStyle:UIAlertControllerStyleAlert];
+        [note addAction:[UIAlertAction actionWithTitle:PESTr(@"ตกลง") style:UIAlertActionStyleDefault handler:nil]];
+        UIViewController* top = self;
+        while (top.presentedViewController) top = top.presentedViewController;
+        [top presentViewController:note animated:YES completion:nil];
+    }
     // The unified settings page refreshes itself after the selection; do not open a second screen here.
 }
 
@@ -4516,7 +4533,7 @@ static NSString* PESSizeText(unsigned long long n)
         [root.bottomAnchor constraintEqualToAnchor:page.view.safeAreaLayoutGuide.bottomAnchor constant:-12 * uiScale]
     ]];
     UIButton* back = [UIButton buttonWithType:UIButtonTypeSystem];
-    [back setTitle:@"‹  กลับไปหมวดเดิม" forState:UIControlStateNormal];
+    [back setTitle:PESTr(@"‹  กลับไปหมวดเดิม") forState:UIControlStateNormal];
     back.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
     [back setTitleColor:PESLime() forState:UIControlStateNormal];
     [back addAction:[UIAction actionWithHandler:^(__kindof UIAction* action) {
@@ -4526,7 +4543,7 @@ static NSString* PESSizeText(unsigned long long n)
     UILabel* title = [UILabel new]; title.text = item[@"title"];
     title.font = [UIFont systemFontOfSize:23 * uiScale weight:UIFontWeightBold]; title.textColor = UIColor.labelColor;
     [root addArrangedSubview:title];
-    UILabel* hint = [UILabel new]; hint.text = @"เลือกค่าที่ต้องการ ระบบจะบันทึกให้อัตโนมัติ";
+    UILabel* hint = [UILabel new]; hint.text = PESTr(@"เลือกค่าที่ต้องการ ระบบจะบันทึกให้อัตโนมัติ");
     hint.font = [UIFont systemFontOfSize:14 * uiScale]; hint.textColor = UIColor.secondaryLabelColor;
     [root addArrangedSubview:hint];
     UIScrollView* scroll = [UIScrollView new]; scroll.translatesAutoresizingMaskIntoConstraints = NO;
@@ -4560,7 +4577,7 @@ static NSString* PESSizeText(unsigned long long n)
         [rows addArrangedSubview:row]; [row.heightAnchor constraintGreaterThanOrEqualToConstant:54 * uiScale].active = YES;
     }
     UIButton* close = [UIButton buttonWithType:UIButtonTypeSystem];
-    [close setTitle:@"ปิด" forState:UIControlStateNormal]; [close setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    [close setTitle:PESTr(@"ปิด") forState:UIControlStateNormal]; [close setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
     [close addAction:[UIAction actionWithHandler:^(__kindof UIAction* action) {
         [page dismissViewControllerAnimated:YES completion:nil];
     }] forControlEvents:UIControlEventTouchUpInside];
@@ -4578,27 +4595,27 @@ static NSString* PESSizeText(unsigned long long n)
     for (NSString* p in PESKeyCandidates()) {
         NSString* h = nil, * e = nil, * w = nil;
         if (PESCheckKeyFileAt(p, &h, &w, NSDate.distantPast, &e)) { path = p; holder = h; expires = e; break; }
-        if (!why || [why hasPrefix:@"ไม่พบ"]) why = w;
+        if (!why || [why hasPrefix:PESTr(@"ไม่พบ")]) why = w;
     }
     if (!path) {   // nothing usable on the phone
-        UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"🔑 จัดการกุญแจ"
-            message:[NSString stringWithFormat:@"%@\n\nใส่ไฟล์ JPCPhone.key หรือวางโค้ด PES18- ที่ได้รับจาก JPCPhone", why ?: @"ไม่พบไฟล์กุญแจ"]
+        UIAlertController* alert = [UIAlertController alertControllerWithTitle:PESTr(@"🔑 จัดการกุญแจ")
+            message:[NSString stringWithFormat:PESTr(@"%@\n\nใส่ไฟล์ JPCPhone.key หรือวางโค้ด PES18- ที่ได้รับจาก JPCPhone"), why ?: PESTr(@"ไม่พบไฟล์กุญแจ")]
             preferredStyle:UIAlertControllerStyleAlert];
-        [alert addAction:[UIAlertAction actionWithTitle:@"วางโค้ดกุญแจ" style:UIAlertActionStyleDefault
+        [alert addAction:[UIAlertAction actionWithTitle:PESTr(@"วางโค้ดกุญแจ") style:UIAlertActionStyleDefault
             handler:^(UIAlertAction*) { [self pasteKeyCode]; }]];
-        [alert addAction:[UIAlertAction actionWithTitle:@"เลือกไฟล์กุญแจ" style:UIAlertActionStyleDefault
+        [alert addAction:[UIAlertAction actionWithTitle:PESTr(@"เลือกไฟล์กุญแจ") style:UIAlertActionStyleDefault
             handler:^(UIAlertAction*) { [self chooseKey]; }]];
-        [alert addAction:[UIAlertAction actionWithTitle:@"ปิด" style:UIAlertActionStyleCancel handler:nil]];
+        [alert addAction:[UIAlertAction actionWithTitle:PESTr(@"ปิด") style:UIAlertActionStyleCancel handler:nil]];
         [self presentViewController:alert animated:YES completion:nil];
         return;
     }
-    NSString* place = [path hasPrefix:docs] ? [@"ใน Files › PES2018" stringByAppendingString:
+    NSString* place = [path hasPrefix:docs] ? [PESTr(@"ใน Files › PES2018") stringByAppendingString:
         [[path substringFromIndex:docs.length] stringByDeletingLastPathComponent]] : path;
     void (^show)(NSDate*) = ^(NSDate* netNow) {
         if (self.presentedViewController) return;
         NSDate* now = netNow ?: [NSDate date];
-        NSString* expiryLine = @"ไม่มีวันหมดอายุ ♾️";
-        NSString* daysLine = @"ใช้ได้ตลอด";
+        NSString* expiryLine = PESTr(@"ไม่มีวันหมดอายุ ♾️");
+        NSString* daysLine = PESTr(@"ใช้ได้ตลอด");
         BOOL ok = YES;
         if (![expires isEqualToString:@"never"]) {
             NSDateFormatter* f = [NSDateFormatter new];
@@ -4613,24 +4630,24 @@ static NSString* PESSizeText(unsigned long long n)
             expiryLine = [NSString stringWithFormat:@"%@ (%@)", [th stringFromDate:[f dateFromString:expires]], expires];
             const double left = end ? [end timeIntervalSinceDate:now] : -1;
             ok = left > 0;
-            if (!ok) daysLine = @"หมดอายุแล้ว ❌";
-            else if (left < 86400) daysLine = @"วันนี้เป็นวันสุดท้าย ⚠️";
-            else daysLine = [NSString stringWithFormat:@"เหลืออีก %ld วัน%@", (long)ceil(left / 86400.0),
+            if (!ok) daysLine = PESTr(@"หมดอายุแล้ว ❌");
+            else if (left < 86400) daysLine = PESTr(@"วันนี้เป็นวันสุดท้าย ⚠️");
+            else daysLine = [NSString stringWithFormat:PESTr(@"เหลืออีก %ld วัน%@"), (long)ceil(left / 86400.0),
                              left < 7 * 86400 ? @" ⚠️" : @""];
         }
         NSString* message = [NSString stringWithFormat:
-            @"สถานะ: %@\nเจ้าของ: %@\nหมดอายุ: %@\nวันใช้งาน: %@\nเวลาที่ใช้ตรวจ: %@\nที่เก็บไฟล์: %@\n\nกุญแจออกโดย JPCPhone",
-            ok ? @"✓ ใช้งานได้" : @"✗ ใช้ไม่ได้", holder, expiryLine, daysLine,
-            netNow ? @"เวลาอินเทอร์เน็ต" : @"นาฬิกาเครื่อง (ออฟไลน์)", place];
-        UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"🔑 จัดการกุญแจ"
+            PESTr(@"สถานะ: %@\nเจ้าของ: %@\nหมดอายุ: %@\nวันใช้งาน: %@\nเวลาที่ใช้ตรวจ: %@\nที่เก็บไฟล์: %@\n\nกุญแจออกโดย JPCPhone"),
+            ok ? PESTr(@"✓ ใช้งานได้") : PESTr(@"✗ ใช้ไม่ได้"), holder, expiryLine, daysLine,
+            netNow ? PESTr(@"เวลาอินเทอร์เน็ต") : PESTr(@"นาฬิกาเครื่อง (ออฟไลน์)"), place];
+        UIAlertController* alert = [UIAlertController alertControllerWithTitle:PESTr(@"🔑 จัดการกุญแจ")
             message:message preferredStyle:UIAlertControllerStyleAlert];
-        [alert addAction:[UIAlertAction actionWithTitle:@"วางโค้ดกุญแจใหม่" style:UIAlertActionStyleDefault
+        [alert addAction:[UIAlertAction actionWithTitle:PESTr(@"วางโค้ดกุญแจใหม่") style:UIAlertActionStyleDefault
             handler:^(UIAlertAction*) { [self pasteKeyCode]; }]];
-        [alert addAction:[UIAlertAction actionWithTitle:@"เลือกไฟล์กุญแจใหม่" style:UIAlertActionStyleDefault
+        [alert addAction:[UIAlertAction actionWithTitle:PESTr(@"เลือกไฟล์กุญแจใหม่") style:UIAlertActionStyleDefault
             handler:^(UIAlertAction*) { [self chooseKey]; }]];
-        [alert addAction:[UIAlertAction actionWithTitle:@"ลบกุญแจออกจากเครื่อง" style:UIAlertActionStyleDestructive
+        [alert addAction:[UIAlertAction actionWithTitle:PESTr(@"ลบกุญแจออกจากเครื่อง") style:UIAlertActionStyleDestructive
             handler:^(UIAlertAction*) { [self confirmDeleteKey]; }]];
-        [alert addAction:[UIAlertAction actionWithTitle:@"ปิด" style:UIAlertActionStyleCancel handler:nil]];
+        [alert addAction:[UIAlertAction actionWithTitle:PESTr(@"ปิด") style:UIAlertActionStyleCancel handler:nil]];
         [self presentViewController:alert animated:YES completion:nil];
     };
     if ([expires isEqualToString:@"never"]) show(nil);
@@ -4639,16 +4656,16 @@ static NSString* PESSizeText(unsigned long long n)
 
 - (void)confirmDeleteKey
 {
-    UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"ลบกุญแจ?"
-        message:@"ไฟล์ JPCPhone.key จะถูกลบออกจากเครื่อง ต้องใส่กุญแจใหม่ถึงจะเล่นเกมได้"
+    UIAlertController* alert = [UIAlertController alertControllerWithTitle:PESTr(@"ลบกุญแจ?")
+        message:PESTr(@"ไฟล์ JPCPhone.key จะถูกลบออกจากเครื่อง ต้องใส่กุญแจใหม่ถึงจะเล่นเกมได้")
         preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"ลบ" style:UIAlertActionStyleDestructive handler:^(UIAlertAction*) {
+    [alert addAction:[UIAlertAction actionWithTitle:PESTr(@"ลบ") style:UIAlertActionStyleDestructive handler:^(UIAlertAction*) {
         for (NSString* p in PESKeyCandidates()) [NSFileManager.defaultManager removeItemAtPath:p error:nil];
-        self->_status.text = @"🔑 ลบกุญแจแล้ว";
+        self->_status.text = PESTr(@"🔑 ลบกุญแจแล้ว");
         self->_status.hidden = NO;
         [self relayoutSmoothly];
     }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"ยกเลิก" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:PESTr(@"ยกเลิก") style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 
@@ -4656,21 +4673,21 @@ static NSString* PESSizeText(unsigned long long n)
 - (void)askForKey:(NSString*)why
 {
     if (self.presentedViewController) return;
-    UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"ต้องใช้ไฟล์กุญแจ"
-        message:[NSString stringWithFormat:@"%@\n\nใส่ไฟล์ JPCPhone.key ที่ได้รับจากผู้พัฒนา แล้วกดเล่นเกมอีกครั้ง", why ?: @"ไม่พบไฟล์กุญแจ"]
+    UIAlertController* alert = [UIAlertController alertControllerWithTitle:PESTr(@"ต้องใช้ไฟล์กุญแจ")
+        message:[NSString stringWithFormat:PESTr(@"%@\n\nใส่ไฟล์ JPCPhone.key ที่ได้รับจากผู้พัฒนา แล้วกดเล่นเกมอีกครั้ง"), why ?: PESTr(@"ไม่พบไฟล์กุญแจ")]
         preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"วางโค้ดกุญแจ" style:UIAlertActionStyleDefault
+    [alert addAction:[UIAlertAction actionWithTitle:PESTr(@"วางโค้ดกุญแจ") style:UIAlertActionStyleDefault
         handler:^(UIAlertAction*) { [self pasteKeyCode]; }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"เลือกไฟล์กุญแจ" style:UIAlertActionStyleDefault
+    [alert addAction:[UIAlertAction actionWithTitle:PESTr(@"เลือกไฟล์กุญแจ") style:UIAlertActionStyleDefault
         handler:^(UIAlertAction*) { [self chooseKey]; }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"ปิด" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:PESTr(@"ปิด") style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)pasteKeyCode
 {
-    UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"วางโค้ดกุญแจ"
-        message:@"วางโค้ดที่ขึ้นต้นด้วย PES18- ที่ได้รับจากผู้พัฒนา" preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController* alert = [UIAlertController alertControllerWithTitle:PESTr(@"วางโค้ดกุญแจ")
+        message:PESTr(@"วางโค้ดที่ขึ้นต้นด้วย PES18- ที่ได้รับจากผู้พัฒนา") preferredStyle:UIAlertControllerStyleAlert];
     [alert addTextFieldWithConfigurationHandler:^(UITextField* field) {
         field.placeholder = @"PES18-…";
         field.autocapitalizationType = UITextAutocapitalizationTypeNone;
@@ -4678,16 +4695,16 @@ static NSString* PESSizeText(unsigned long long n)
         if ([UIPasteboard.generalPasteboard.string hasPrefix:@"PES18-"]) field.text = UIPasteboard.generalPasteboard.string;
     }];
     __weak UIAlertController* weakAlert = alert;
-    [alert addAction:[UIAlertAction actionWithTitle:@"ตกลง" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+    [alert addAction:[UIAlertAction actionWithTitle:PESTr(@"ตกลง") style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
         NSString* holder = nil, * why = nil;
         if (PESSaveKeyCode(weakAlert.textFields.firstObject.text ?: @"", &holder, &why))
-            self->_status.text = [NSString stringWithFormat:@"🔑 ใส่กุญแจแล้ว · ของ %@ · กดเล่นเกมได้เลย", holder];
+            self->_status.text = [NSString stringWithFormat:PESTr(@"🔑 ใส่กุญแจแล้ว · ของ %@ · กดเล่นเกมได้เลย"), holder];
         else
-            self->_status.text = why ?: @"โค้ดกุญแจไม่ถูกต้อง";
+            self->_status.text = why ?: PESTr(@"โค้ดกุญแจไม่ถูกต้อง");
         self->_status.hidden = NO;
         [self relayoutSmoothly];
     }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"ยกเลิก" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:PESTr(@"ยกเลิก") style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 
@@ -4778,11 +4795,11 @@ static NSString* PESSizeText(unsigned long long n)
     if (!st) { _heartButton.hidden = YES; _playersLabel.text = @""; return; }
     const long hearts = [st[@"hearts"] longValue], players = [st[@"players"] longValue];
     const BOOL hearted = [ud boolForKey:@"stats_hearted"];
-    NSString* title = hearted ? [NSString stringWithFormat:@"❤️ ขอบคุณที่ให้กำลังใจ · %ld", hearts]
-                              : [NSString stringWithFormat:@"❤️ ให้กำลังใจคนทำ · %ld", hearts];
+    NSString* title = hearted ? [NSString stringWithFormat:PESTr(@"❤️ ขอบคุณที่ให้กำลังใจ · %ld"), hearts]
+                              : [NSString stringWithFormat:PESTr(@"❤️ ให้กำลังใจคนทำ · %ld"), hearts];
     [_heartButton setTitle:title forState:UIControlStateNormal];
     _heartButton.hidden = NO;
-    _playersLabel.text = players > 0 ? [NSString stringWithFormat:@"👥 ผู้เล่น %ld คน", players] : @"";
+    _playersLabel.text = players > 0 ? [NSString stringWithFormat:PESTr(@"👥 ผู้เล่น %ld คน"), players] : @"";
 }
 
 // Keeps the 💬 centre inside the safe area; snap pulls it to the nearer side edge.
@@ -4906,8 +4923,8 @@ static NSString* PESSizeText(unsigned long long n)
     if (_chatBanner.superview != self.view) [self.view addSubview:_chatBanner];
     NSString* name = [m[@"name"] isKindOfClass:NSString.class] ? m[@"name"] : @"";
     NSString* text = [m[@"text"] isKindOfClass:NSString.class] ? m[@"text"] : @"";
-    if (!text.length && [m[@"image"] isKindOfClass:NSNumber.class]) text = @"📷 ส่งรูป";
-    if (!text.length && [m[@"file"] isKindOfClass:NSNumber.class]) text = @"📎 ส่งไฟล์";
+    if (!text.length && [m[@"image"] isKindOfClass:NSNumber.class]) text = PESTr(@"📷 ส่งรูป");
+    if (!text.length && [m[@"file"] isKindOfClass:NSNumber.class]) text = PESTr(@"📎 ส่งไฟล์");
     NSString* more = count > 1 ? [NSString stringWithFormat:@"  (+%lu)", (unsigned long)(count - 1)] : @"";
     _chatBanner.text = [NSString stringWithFormat:@"   💬 %@: %@%@   ", name, text, more];
     const CGRect b = self.view.bounds;
@@ -4933,7 +4950,7 @@ static NSString* PESSizeText(unsigned long long n)
     if (!m) return;
     NSString* name = [m[@"name"] isKindOfClass:NSString.class] ? m[@"name"] : @"";
     NSString* text = [m[@"text"] isKindOfClass:NSString.class] ? m[@"text"] : @"";
-    if (!text.length && [m[@"image"] isKindOfClass:NSNumber.class]) text = @"📷 ส่งรูป";
+    if (!text.length && [m[@"image"] isKindOfClass:NSNumber.class]) text = PESTr(@"📷 ส่งรูป");
     NSString* key = [NSString stringWithFormat:@"%@", m[@"id"]];
     if (!wasHidden && [_chatToast.accessibilityIdentifier isEqual:key]) return;   // already shown
     _chatToast.accessibilityIdentifier = key;
@@ -4970,7 +4987,7 @@ static NSString* PESSizeText(unsigned long long n)
     _chatToast.alpha = 0;
     NSString* server = _statsURL.length ? _statsURL : [NSUserDefaults.standardUserDefaults stringForKey:@"stats_url"];
     if (server.length == 0) {
-        _status.text = @"ต่ออินเทอร์เน็ตก่อน แล้วเปิดแชทอีกครั้ง";
+        _status.text = PESTr(@"ต่ออินเทอร์เน็ตก่อน แล้วเปิดแชทอีกครั้ง");
         _status.hidden = NO;
         return;
     }
@@ -5097,7 +5114,7 @@ static NSString* PESSizeText(unsigned long long n)
     [self postStats:@"/heart" then:^(NSDictionary* st) {
         self->_heartButton.enabled = YES;
         if (!st) {
-            [self patchAlert:@"ส่งหัวใจไม่สำเร็จ" message:@"ตรวจสอบอินเทอร์เน็ตแล้วลองใหม่อีกครั้งนะครับ"];
+            [self patchAlert:PESTr(@"ส่งหัวใจไม่สำเร็จ") message:PESTr(@"ตรวจสอบอินเทอร์เน็ตแล้วลองใหม่อีกครั้งนะครับ")];
             return;
         }
         [ud setBool:YES forKey:@"stats_hearted"];
@@ -5132,7 +5149,7 @@ static NSString* PESSizeText(unsigned long long n)
         [spin startAnimating];
 
         UILabel* label = [UILabel new];
-        label.text = @"กำลังตรวจสอบอัพเดทล่าสุด…";
+        label.text = PESTr(@"กำลังตรวจสอบอัพเดทล่าสุด…");
         label.textColor = UIColor.whiteColor;
         label.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
 
@@ -5173,7 +5190,7 @@ static NSString* PESSizeText(unsigned long long n)
     if (!manifest) {
         _updateChecking = false;
         [self showUpdateCheckingNotice:NO];
-        if (manual) [self showUpdateResultMessage:@"ตรวจสอบอัพเดทไม่สำเร็จ ลองใหม่อีกครั้ง"];
+        if (manual) [self showUpdateResultMessage:PESTr(@"ตรวจสอบอัพเดทไม่สำเร็จ ลองใหม่อีกครั้ง")];
         return;
     }
     NSURLSessionConfiguration* cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
@@ -5204,12 +5221,12 @@ static NSString* PESSizeText(unsigned long long n)
                 s->_updateChecking = false;
                 [s showUpdateCheckingNotice:NO];
                 if (!ok) {
-                    if (manual) [s showUpdateResultMessage:@"ตรวจสอบอัพเดทไม่สำเร็จ ตรวจสอบอินเทอร์เน็ตแล้วลองใหม่"];
+                    if (manual) [s showUpdateResultMessage:PESTr(@"ตรวจสอบอัพเดทไม่สำเร็จ ตรวจสอบอินเทอร์เน็ตแล้วลองใหม่")];
                     return;
                 }
                 const NSInteger current = [[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"] integerValue];
                 if (latest <= current) {
-                    if (manual) [s showUpdateResultMessage:@"คุณใช้เวอร์ชันล่าสุดแล้ว ✓"];
+                    if (manual) [s showUpdateResultMessage:PESTr(@"คุณใช้เวอร์ชันล่าสุดแล้ว ✓")];
                     return;
                 }
                 if (!manual) {
@@ -5225,10 +5242,10 @@ static NSString* PESSizeText(unsigned long long n)
 // A small informational alert for the manual check (up to date / failed).
 - (void)showUpdateResultMessage:(NSString*)message
 {
-    UIAlertController* a = [UIAlertController alertControllerWithTitle:@"ตรวจสอบอัพเดท"
+    UIAlertController* a = [UIAlertController alertControllerWithTitle:PESTr(@"ตรวจสอบอัพเดท")
                                                               message:message
                                                        preferredStyle:UIAlertControllerStyleAlert];
-    [a addAction:[UIAlertAction actionWithTitle:@"ตกลง" style:UIAlertActionStyleDefault handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:PESTr(@"ตกลง") style:UIAlertActionStyleDefault handler:nil]];
     UIViewController* top = self;
     while (top.presentedViewController) top = top.presentedViewController;
     [top presentViewController:a animated:YES completion:nil];
@@ -5236,25 +5253,25 @@ static NSString* PESSizeText(unsigned long long n)
 
 - (void)showUpdateAlertForBuild:(NSInteger)build version:(NSString*)version notes:(NSString*)notes url:(NSString*)url
 {
-    NSString* head = version.length ? [NSString stringWithFormat:@"เวอร์ชัน %@ (build %ld)", version, (long)build]
+    NSString* head = version.length ? [NSString stringWithFormat:PESTr(@"เวอร์ชัน %@ (build %ld)"), version, (long)build]
                                     : [NSString stringWithFormat:@"build %ld", (long)build];
     NSString* message = notes.length ? [NSString stringWithFormat:@"%@\n\n%@", head, notes] : head;
-    UIAlertController* a = [UIAlertController alertControllerWithTitle:@"มีอัพเดทใหม่ 🎉"
+    UIAlertController* a = [UIAlertController alertControllerWithTitle:PESTr(@"มีอัพเดทใหม่ 🎉")
                                                               message:message
                                                        preferredStyle:UIAlertControllerStyleAlert];
     NSURL* link = url.length ? [NSURL URLWithString:url] : nil;
     if (link) {
-        [a addAction:[UIAlertAction actionWithTitle:@"ดาวน์โหลด" style:UIAlertActionStyleDefault
+        [a addAction:[UIAlertAction actionWithTitle:PESTr(@"ดาวน์โหลด") style:UIAlertActionStyleDefault
             handler:^(UIAlertAction* _) {
                 [UIApplication.sharedApplication openURL:link options:@{} completionHandler:nil];
             }]];
     }
-    [a addAction:[UIAlertAction actionWithTitle:@"ข้ามเวอร์ชันนี้" style:UIAlertActionStyleDestructive
+    [a addAction:[UIAlertAction actionWithTitle:PESTr(@"ข้ามเวอร์ชันนี้") style:UIAlertActionStyleDestructive
         handler:^(UIAlertAction* _) {
             [NSUserDefaults.standardUserDefaults setObject:[NSString stringWithFormat:@"%ld", (long)build]
                                                     forKey:@"update_skip_build"];
         }]];
-    [a addAction:[UIAlertAction actionWithTitle:@"ภายหลัง" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:PESTr(@"ภายหลัง") style:UIAlertActionStyleCancel handler:nil]];
 
     UIViewController* top = self;
     while (top.presentedViewController) top = top.presentedViewController;
@@ -5286,10 +5303,10 @@ static NSString* PESSizeText(unsigned long long n)
             NSString* target = PESKeyCandidates().firstObject;   // Documents/JPCPhone.key
             [NSFileManager.defaultManager removeItemAtPath:target error:nil];
             [NSFileManager.defaultManager copyItemAtPath:picked.path toPath:target error:nil];
-            _status.text = [NSString stringWithFormat:@"🔑 ใส่ไฟล์กุญแจแล้ว · ของ %@", holder];
+            _status.text = [NSString stringWithFormat:PESTr(@"🔑 ใส่ไฟล์กุญแจแล้ว · ของ %@"), holder];
             [self relayoutSmoothly];
         } else {
-            _status.text = why ?: @"ไฟล์กุญแจไม่ถูกต้อง";
+            _status.text = why ?: PESTr(@"ไฟล์กุญแจไม่ถูกต้อง");
         }
         _status.hidden = NO;
         return;
@@ -5325,8 +5342,8 @@ static NSString* PESSizeText(unsigned long long n)
             if (scoped) [modURL stopAccessingSecurityScopedResource];
         }
         if (!copied) return;
-        UIAlertController* busy = [UIAlertController alertControllerWithTitle:@"กำลังแตกไฟล์และติดตั้ง MOD…"
-            message:[NSString stringWithFormat:@"%lu ไฟล์ · ไฟล์ใหญ่อาจใช้เวลาสักครู่", (unsigned long)copied]
+        UIAlertController* busy = [UIAlertController alertControllerWithTitle:PESTr(@"กำลังแตกไฟล์และติดตั้ง MOD…")
+            message:[NSString stringWithFormat:PESTr(@"%lu ไฟล์ · ไฟล์ใหญ่อาจใช้เวลาสักครู่"), (unsigned long)copied]
             preferredStyle:UIAlertControllerStyleAlert];
         dispatch_async(dispatch_get_main_queue(), ^{ [self presentViewController:busy animated:YES completion:nil]; });
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
@@ -5340,11 +5357,11 @@ static NSString* PESSizeText(unsigned long long n)
             dispatch_async(dispatch_get_main_queue(), ^{
                 [busy dismissViewControllerAnimated:YES completion:^{
                     if (imported > 0)
-                        [self patchAlert:@"ติดตั้ง MOD / PATCH แล้ว ✓"
-                                 message:@"เก็บไว้ที่ PES2018/Mods · ถ้าเกมเปิดอยู่ให้ปิดแอปสนิทแล้วเปิดใหม่"];
+                        [self patchAlert:PESTr(@"ติดตั้ง MOD / PATCH แล้ว ✓")
+                                 message:PESTr(@"เก็บไว้ที่ PES2018/Mods · ถ้าเกมเปิดอยู่ให้ปิดแอปสนิทแล้วเปิดใหม่")];
                     else
-                        [self patchAlert:@"นำเข้าไม่สำเร็จ"
-                                 message:@"ไฟล์ที่เลือกไม่ใช่ MOD / PATCH ที่นำเข้าได้ (.cpk, .zip หรือแพ็กเกจ Xbox)"];
+                        [self patchAlert:PESTr(@"นำเข้าไม่สำเร็จ")
+                                 message:PESTr(@"ไฟล์ที่เลือกไม่ใช่ MOD / PATCH ที่นำเข้าได้ (.cpk, .zip หรือแพ็กเกจ Xbox)")];
                 }];
             });
         });
@@ -5367,7 +5384,7 @@ static NSString* PESSizeText(unsigned long long n)
                 source = [NSURL fileURLWithPath:target];
         }
         if (!source) {
-            _status.text = @"ไฟล์ที่เลือกไม่ครบชุด: ต้องมีส่วนที่ 1 และทุกส่วนเรียงเลขต่อกัน";
+            _status.text = PESTr(@"ไฟล์ที่เลือกไม่ครบชุด: ต้องมีส่วนที่ 1 และทุกส่วนเรียงเลขต่อกัน");
             _status.hidden = NO;
             return;
         }
@@ -5385,14 +5402,14 @@ static NSString* PESSizeText(unsigned long long n)
     BOOL exists = [[NSFileManager defaultManager] fileExistsAtPath:sourcePath isDirectory:&regularFile];
     if (!exists || regularFile) {
         g_importingDisc.store(false);
-        _status.text = @"ไม่พบไฟล์ ISO ที่เลือก หรือไฟล์ไม่ถูกต้อง";
+        _status.text = PESTr(@"ไม่พบไฟล์ ISO ที่เลือก หรือไฟล์ไม่ถูกต้อง");
         _status.hidden = NO;
         [_game bringSubviewToFront:_status];
         return;
     }
     g_selectedDiscImage = sourcePath.UTF8String ?: "";
     g_installFailed.store(false);
-    _status.text = [NSString stringWithFormat:@"เลือก %@ แล้ว\\nกำลังตรวจสอบและติดตั้งโดยไม่คัดลอก ISO ซ้ำ…", source.lastPathComponent];
+    _status.text = [NSString stringWithFormat:PESTr(@"เลือก %@ แล้ว\\nกำลังตรวจสอบและติดตั้งโดยไม่คัดลอก ISO ซ้ำ…"), source.lastPathComponent];
     _status.hidden = NO;
     [_game bringSubviewToFront:_status];
     g_importingDisc.store(false);
@@ -5407,7 +5424,7 @@ static NSString* PESSizeText(unsigned long long n)
     _pickingSaves = false;
     if (_pickingMods) {
         _pickingMods = false;
-        _status.text = @"ยกเลิกการเลือกไฟล์ MOD แล้ว";
+        _status.text = PESTr(@"ยกเลิกการเลือกไฟล์ MOD แล้ว");
         _status.hidden = NO;
         [_game bringSubviewToFront:_status];
     }
@@ -5442,7 +5459,7 @@ static NSString* PESSizeText(unsigned long long n)
             _downloadURLButton.hidden = YES;
             if (_playButton.hidden) { _playButton.hidden = NO; [self relayoutSmoothly]; }
             [_waitForFiles invalidate]; _waitForFiles = nil;
-            _status.text = @"🟢 ไฟล์เกมพร้อมแล้ว · กด PLAY GAME เพื่อเริ่ม";
+            _status.text = PESTr(@"🟢 ไฟล์เกมพร้อมแล้ว · กด PLAY GAME เพื่อเริ่ม");
             _status.textColor = [UIColor colorWithRed:0.35 green:1.0 blue:0.48 alpha:1.0];
             _status.hidden = NO;
             [_downloadPanel bringSubviewToFront:_status];
@@ -5511,7 +5528,7 @@ static NSString* PESSizeText(unsigned long long n)
         _touch.hidden = YES;
         _downloadProgress.progress = 0.0f;
         _downloadStatus.hidden = NO;
-        _downloadStatus.text = @"กำลังเตรียมติดตั้งไฟล์ ISO…";
+        _downloadStatus.text = PESTr(@"กำลังเตรียมติดตั้งไฟล์ ISO…");
         [_downloadPanel bringSubviewToFront:_downloadStatus];
         LOGI("ios: auto-install started; launcher remains visible");
         if (!_waitForFiles)
@@ -5539,7 +5556,7 @@ static NSString* PESSizeText(unsigned long long n)
             g_installing.store(false);
             if (!ok) g_installFailed.store(true);
         }).detach();
-        _downloadStatus.text = @"กำลังเตรียมติดตั้งไฟล์ ISO…";
+        _downloadStatus.text = PESTr(@"กำลังเตรียมติดตั้งไฟล์ ISO…");
         return;
     }
     _launcher.hidden = NO;
@@ -5552,7 +5569,7 @@ static NSString* PESSizeText(unsigned long long n)
     // This runs on every poll while no game is found: relayout only when PLAY changes,
     // or the launcher is redrawn twice a second and flickers.
     if (!_playButton.hidden) { _playButton.hidden = YES; [self relayoutSmoothly]; }
-    _status.text = @"🔴 ตรวจไม่พบไฟล์เกม · เลือกดาวน์โหลดหรือนำเข้า ISO";
+    _status.text = PESTr(@"🔴 ตรวจไม่พบไฟล์เกม · เลือกดาวน์โหลดหรือนำเข้า ISO");
     _status.textColor = UIColor.whiteColor;
     _status.hidden = NO;
     [_downloadPanel bringSubviewToFront:_status];

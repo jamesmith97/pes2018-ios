@@ -1091,6 +1091,13 @@ void vk::renderer::Draw(const gpu::RegisterFile& r, const DrawCall& call)
             std::memcpy(&value, guestIndices + size_t(i) * 2, 2);
             return __builtin_bswap16(value);
         };
+        // Reduced crowd (PES17_CROWD_REDUCED, Settings > crowd "ลดจำนวน"): about half of the
+        // spectator billboards become empty triangles. The choice hashes the quad's number, so
+        // both G-buffer passes (same quads, same order) keep the same people and the gaps are
+        // scattered rather than whole stands.
+        static const bool crowdReduced = env::Flag("PES17_CROWD_REDUCED");
+        const bool thinCrowd = crowdReduced &&
+            ((call.pixelHash >> 40) == 0xB4BBEAull || (call.pixelHash >> 40) == 0x70F64Aull);
         static thread_local std::vector<uint32_t> wide;
         static thread_local std::vector<uint16_t> narrow;
         if (quadsWide) wide.resize(size_t(quads) * 6);
@@ -1098,7 +1105,8 @@ void vk::renderer::Draw(const gpu::RegisterFile& r, const DrawCall& call)
         for (uint32_t q = 0; q < quads; q++)
         {
             const uint32_t a = index(q * 4), b = index(q * 4 + 1), c = index(q * 4 + 2), d = index(q * 4 + 3);
-            const uint32_t six[6] = { a, b, c, a, c, d };
+            const bool dropped = thinCrowd && (((q * 0x9E3779B1u) >> 31) & 1u);
+            const uint32_t six[6] = { a, dropped ? a : b, dropped ? a : c, a, dropped ? a : c, dropped ? a : d };
             for (uint32_t k = 0; k < 6; k++)
             {
                 if (quadsWide) wide[size_t(q) * 6 + k] = six[k];

@@ -1,5 +1,6 @@
 // The support QR sheet (donate.h).
 #import "donate.h"
+#import "lang.h"
 
 namespace
 {
@@ -44,7 +45,7 @@ namespace
 
     UILabel* title = [UILabel new];
     title.translatesAutoresizingMaskIntoConstraints = NO;
-    title.text = @"สนับสนุนผมได้ที่นี่ครับ ขอบคุณครับ❤️";
+    title.text = PESTr(@"สนับสนุนผมได้ที่นี่ครับ ขอบคุณครับ❤️");
     title.textColor = UIColor.whiteColor;
     title.font = [UIFont systemFontOfSize:16 weight:UIFontWeightBold];
     title.textAlignment = NSTextAlignmentCenter;
@@ -62,7 +63,7 @@ namespace
 
     _note = [UILabel new];
     _note.translatesAutoresizingMaskIntoConstraints = NO;
-    _note.text = @"กำลังโหลด QR…";
+    _note.text = PESTr(@"กำลังโหลด QR…");
     _note.textColor = [UIColor colorWithWhite:1 alpha:0.65];
     _note.font = [UIFont systemFontOfSize:12];
     _note.textAlignment = NSTextAlignmentCenter;
@@ -71,7 +72,7 @@ namespace
 
     _save = [UIButton buttonWithType:UIButtonTypeSystem];
     _save.translatesAutoresizingMaskIntoConstraints = NO;
-    [_save setTitle:@"บันทึกรูป" forState:UIControlStateNormal];
+    [_save setTitle:PESTr(@"บันทึกรูป") forState:UIControlStateNormal];
     [_save setTitleColor:UIColor.blackColor forState:UIControlStateNormal];
     _save.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightBold];
     _save.backgroundColor = Lime();
@@ -82,7 +83,7 @@ namespace
 
     UIButton* close = [UIButton buttonWithType:UIButtonTypeSystem];
     close.translatesAutoresizingMaskIntoConstraints = NO;
-    [close setTitle:@"ปิด" forState:UIControlStateNormal];
+    [close setTitle:PESTr(@"ปิด") forState:UIControlStateNormal];
     [close setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
     close.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
     close.backgroundColor = [UIColor colorWithWhite:1 alpha:0.1];
@@ -135,7 +136,7 @@ namespace
 - (void)show:(UIImage*)img
 {
     _image.image = img;
-    _note.text = @"สแกนด้วยแอปธนาคาร หรือกดบันทึกรูปแล้วเลือกรูปในแอปธนาคาร";
+    _note.text = PESTr(@"สแกนด้วยแอปธนาคาร หรือกดบันทึกรูปแล้วเลือกรูปในแอปธนาคาร");
     _save.enabled = YES;
 }
 
@@ -154,7 +155,7 @@ namespace
             PESDonateViewController* s = weakSelf;
             if (!s) return;
             if (img) [s show:img];
-            else if (!s->_image.image) s->_note.text = @"โหลด QR ไม่ได้ ต่ออินเทอร์เน็ตแล้วลองใหม่";
+            else if (!s->_image.image) s->_note.text = PESTr(@"โหลด QR ไม่ได้ ต่ออินเทอร์เน็ตแล้วลองใหม่");
         });
     }] resume];
 }
@@ -167,7 +168,7 @@ namespace
 
 - (void)image:(UIImage*)image didFinishSavingWithError:(NSError*)error contextInfo:(void*)info
 {
-    _note.text = error ? @"บันทึกไม่ได้ ลองอนุญาตการเข้าถึงรูปภาพในการตั้งค่า" : @"บันทึกลงอัลบั้มแล้ว ขอบคุณครับ❤️";
+    _note.text = error ? PESTr(@"บันทึกไม่ได้ ลองอนุญาตการเข้าถึงรูปภาพในการตั้งค่า") : PESTr(@"บันทึกลงอัลบั้มแล้ว ขอบคุณครับ❤️");
 }
 
 - (void)backgroundTapped:(UITapGestureRecognizer*)tap

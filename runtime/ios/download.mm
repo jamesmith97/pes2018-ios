@@ -1,4 +1,5 @@
 #import "download.h"
+#import "lang.h"
 #include "network_safety.h"
 #if defined(PES17_IOS_LIVE_ACTIVITY)
 #import "PESLiveActivity-Swift.h"
@@ -39,12 +40,12 @@ static void PESRequestDownloadNotifications() {
 static void PESPostDownloadResultNotification(BOOL success, NSError *error) {
     UNMutableNotificationContent *content = [UNMutableNotificationContent new];
     if (success) {
-        content.title = @"ดาวน์โหลด PES 2018 เสร็จแล้ว";
-        content.body = @"แตะเพื่อเปิดแอปและติดตั้งเกม";
+        content.title = PESTr(@"ดาวน์โหลด PES 2018 เสร็จแล้ว");
+        content.body = PESTr(@"แตะเพื่อเปิดแอปและติดตั้งเกม");
     } else {
-        content.title = @"ดาวน์โหลด PES 2018 ไม่สำเร็จ";
+        content.title = PESTr(@"ดาวน์โหลด PES 2018 ไม่สำเร็จ");
         content.body = error.localizedDescription.length ? error.localizedDescription
-                                                         : @"เปิดแอปเพื่อลองดาวน์โหลดอีกครั้ง";
+                                                         : PESTr(@"เปิดแอปเพื่อลองดาวน์โหลดอีกครั้ง");
     }
     content.sound = UNNotificationSound.defaultSound;
     UNNotificationRequest *request = [UNNotificationRequest requestWithIdentifier:PESDownloadNotificationIdentifier
@@ -385,13 +386,13 @@ static NSURL *PESResumeDataURL(void) {
         dispatch_async(dispatch_get_main_queue(), ^{
                 if (generation != self.generation) return;
                 if (!safe) {
-                    [self finish:nil digest:nil error:[self error:1 text:@"ลิงก์ต้องเป็น HTTPS และต้องชี้ไปยัง IP สาธารณะเท่านั้น"]];
+                    [self finish:nil digest:nil error:[self error:1 text:PESTr(@"ลิงก์ต้องเป็น HTTPS และต้องชี้ไปยัง IP สาธารณะเท่านั้น")]];
                     return;
                 }
                 NSError *spaceError = nil;
                 unsigned long long freeBytes = PESAvailableBytes(&spaceError);
                 if (spaceError || freeBytes < (512ull * 1024ull * 1024ull)) {
-                    [self finish:nil digest:nil error:[self error:2 text:@"พื้นที่ว่างในเครื่องไม่เพียงพอสำหรับเริ่มดาวน์โหลด"]];
+                    [self finish:nil digest:nil error:[self error:2 text:PESTr(@"พื้นที่ว่างในเครื่องไม่เพียงพอสำหรับเริ่มดาวน์โหลด")]];
                     return;
                 }
                 [self createBackgroundSession];
@@ -421,9 +422,9 @@ static NSURL *PESResumeDataURL(void) {
                     [self ignoreDownloadTask:started];
                     [started cancel];
                     [self finish:nil digest:nil error:[self error:17 text:
-                        @"เชื่อมต่อเซิร์ฟเวอร์ไฟล์ไม่ได้ (45 วินาทีแล้วยังไม่ได้ข้อมูล)\n"
+                        PESTr(@"เชื่อมต่อเซิร์ฟเวอร์ไฟล์ไม่ได้ (45 วินาทีแล้วยังไม่ได้ข้อมูล)\n"
                         @"ถ้าเครื่องติดโปรไฟล์ DNS (เช่น Security DNS DoH), VPN หรือแอปบล็อกโฆษณา ลองปิดชั่วคราว "
-                        @"หรือโหลดไฟล์ผ่าน Safari แล้วแชร์เข้าแอป"]];
+                        @"หรือโหลดไฟล์ผ่าน Safari แล้วแชร์เข้าแอป")]];
                 });
         });
     });
@@ -458,7 +459,7 @@ static NSURL *PESResumeDataURL(void) {
                 self.running = NO;
                 self.paused = NO;
                 self.task = nil;
-                NSError *error = writeError ?: [self error:11 text:@"เซิร์ฟเวอร์ไม่รองรับการพักดาวน์โหลด หรือไม่สามารถบันทึกข้อมูล Resume ได้"];
+                NSError *error = writeError ?: [self error:11 text:PESTr(@"เซิร์ฟเวอร์ไม่รองรับการพักดาวน์โหลด หรือไม่สามารถบันทึกข้อมูล Resume ได้")];
                 [self finish:nil digest:nil error:error];
             }
         });
@@ -483,7 +484,7 @@ static NSURL *PESResumeDataURL(void) {
     NSData *resumeData = [NSData dataWithContentsOfURL:resumeURL];
     if (!resumeData.length) {
         self.paused = NO;
-        [self finish:nil digest:nil error:[self error:12 text:@"ไม่พบข้อมูลดาวน์โหลดต่อ ข้อมูล Resume อาจหมดอายุแล้ว"]];
+        [self finish:nil digest:nil error:[self error:12 text:PESTr(@"ไม่พบข้อมูลดาวน์โหลดต่อ ข้อมูล Resume อาจหมดอายุแล้ว")]];
         return;
     }
     self.running = YES;
@@ -548,7 +549,7 @@ static NSURL *PESResumeDataURL(void) {
     if (totalBytesExpectedToWrite > (int64_t)kMaximumDownloadBytes ||
         totalBytesWritten > (int64_t)kMaximumDownloadBytes) {
         [downloadTask cancel];
-        [self finish:nil digest:nil error:[self error:8 text:@"ไฟล์มีขนาดเกินขีดจำกัด 20 GB"]];
+        [self finish:nil digest:nil error:[self error:8 text:PESTr(@"ไฟล์มีขนาดเกินขีดจำกัด 20 GB")]];
         return;
     }
     {
@@ -564,7 +565,7 @@ static NSURL *PESResumeDataURL(void) {
             [downloadTask cancel];
             LOGW("download: %.2f GB free, %.2f GB needed", freeBytes / 1e9, required / 1e9);
             [self finish:nil digest:nil error:[self error:10 text:[NSString stringWithFormat:
-                @"พื้นที่ว่างไม่พอ: ต้องใช้ %.1f GB (ไฟล์ที่เหลือ + สำรองระบบ 512 MB) แต่เครื่องว่าง %.1f GB",
+                PESTr(@"พื้นที่ว่างไม่พอ: ต้องใช้ %.1f GB (ไฟล์ที่เหลือ + สำรองระบบ 512 MB) แต่เครื่องว่าง %.1f GB"),
                 required / 1e9, freeBytes / 1e9]]];
             return;
         }
@@ -627,7 +628,7 @@ willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLReques
         NSNumber *htmlSize = nil;
         [location getResourceValue:&htmlSize forKey:NSURLFileSizeKey error:nil];
         if (htmlSize.unsignedLongLongValue > 3 * 1024 * 1024) {
-            [self finish:nil digest:nil error:[self error:13 text:@"ปลายทางส่งหน้าเว็บแทนไฟล์ดาวน์โหลด และหน้าเว็บมีขนาดใหญ่เกินตรวจสอบ"]]; return;
+            [self finish:nil digest:nil error:[self error:13 text:PESTr(@"ปลายทางส่งหน้าเว็บแทนไฟล์ดาวน์โหลด และหน้าเว็บมีขนาดใหญ่เกินตรวจสอบ")]]; return;
         }
         NSData *htmlData = [NSData dataWithContentsOfURL:location];
         NSString *html = htmlData ? [[NSString alloc] initWithData:htmlData encoding:NSUTF8StringEncoding] : nil;
@@ -663,12 +664,12 @@ willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLReques
         }
         [NSFileManager.defaultManager removeItemAtURL:location error:nil];
         if (candidates.count == 0) {
-            [self finish:nil digest:nil error:[self error:14 text:@"เปิดหน้าเว็บปลายทางแล้ว แต่ยังไม่พบลิงก์ไฟล์โดยตรงอัตโนมัติ ลิงก์นี้อาจต้องผ่าน JavaScript หรือยืนยันสิทธิ์บนหน้าเว็บ"]]; return;
+            [self finish:nil digest:nil error:[self error:14 text:PESTr(@"เปิดหน้าเว็บปลายทางแล้ว แต่ยังไม่พบลิงก์ไฟล์โดยตรงอัตโนมัติ ลิงก์นี้อาจต้องผ่าน JavaScript หรือยืนยันสิทธิ์บนหน้าเว็บ")]]; return;
         }
         // Bound HTML landing-page resolution and reject loops/repeated URLs. These
         // values are persisted so relaunching the app cannot reset the limit.
         if (self.redirectCount >= kMaximumLandingPageRedirects) {
-            [self finish:nil digest:nil error:[self error:17 text:@"ปลายทางเปลี่ยนเส้นทางหลายครั้งเกินกำหนด"]]; return;
+            [self finish:nil digest:nil error:[self error:17 text:PESTr(@"ปลายทางเปลี่ยนเส้นทางหลายครั้งเกินกำหนด")]]; return;
         }
         NSURL *nextURL = nil;
         for (NSString *candidate in candidates) {
@@ -679,7 +680,7 @@ willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLReques
             }
         }
         if (!nextURL) {
-            [self finish:nil digest:nil error:[self error:18 text:@"ไม่พบลิงก์ไฟล์ใหม่ หรือพบการเปลี่ยนเส้นทางวนซ้ำ"]]; return;
+            [self finish:nil digest:nil error:[self error:18 text:PESTr(@"ไม่พบลิงก์ไฟล์ใหม่ หรือพบการเปลี่ยนเส้นทางวนซ้ำ")]]; return;
         }
         self.redirectCount++;
         [self.visitedRedirectURLs addObject:nextURL.absoluteString];
@@ -690,7 +691,7 @@ willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLReques
             BOOL safe = [self isSafeHTTPSURL:nextURL];
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (generation != self.generation || downloadTask != self.task) return;
-                if (!safe) { [self finish:nil digest:nil error:[self error:16 text:@"ลิงก์ไฟล์ปลายทางไม่ปลอดภัยหรือไม่ใช่ HTTPS"]]; return; }
+                if (!safe) { [self finish:nil digest:nil error:[self error:16 text:PESTr(@"ลิงก์ไฟล์ปลายทางไม่ปลอดภัยหรือไม่ใช่ HTTPS")]]; return; }
                 self.lastSampleTime = CFAbsoluteTimeGetCurrent(); self.lastSampleBytes = 0;
                 NSMutableURLRequest *nextRequest = [NSMutableURLRequest requestWithURL:nextURL cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:60];
                 // Static manager properties are lost if iOS relaunches the app
@@ -736,12 +737,12 @@ willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLReques
         }
         LOGW("download: HTTP %ld from %s%s%s", (long)response.statusCode,
              response.URL.host.UTF8String ?: "?", reason.length ? " -- " : "", reason.UTF8String ?: "");
-        NSString *text = [NSString stringWithFormat:@"เซิร์ฟเวอร์ตอบกลับ HTTP %ld", (long)response.statusCode];
+        NSString *text = [NSString stringWithFormat:PESTr(@"เซิร์ฟเวอร์ตอบกลับ HTTP %ld"), (long)response.statusCode];
         const BOOL pixeldrain = [response.URL.host.lowercaseString hasSuffix:@"pixeldrain.com"];
         if (pixeldrain && (response.statusCode == 403 || response.statusCode == 429))
             text = [text stringByAppendingString:
-                @"\n\nPixeldrain จำกัดการโหลดไฟล์นี้ชั่วคราว (มักเพราะมีคนโหลดเยอะหรือโหลดจากเน็ตเดียวกันหลายรอบ) "
-                 "ลองใหม่ภายหลัง หรือเปิดลิงก์ใน Safari ยืนยันตัวตนแล้วโหลดเอง แล้วเอาไฟล์ใส่โฟลเดอร์ Inbox ของเกม"];
+                PESTr(@"\n\nPixeldrain จำกัดการโหลดไฟล์นี้ชั่วคราว (มักเพราะมีคนโหลดเยอะหรือโหลดจากเน็ตเดียวกันหลายรอบ) "
+                 "ลองใหม่ภายหลัง หรือเปิดลิงก์ใน Safari ยืนยันตัวตนแล้วโหลดเอง แล้วเอาไฟล์ใส่โฟลเดอร์ Inbox ของเกม")];
         if (reason.length) text = [text stringByAppendingFormat:@"\n(%@)", reason];
         [self finish:nil digest:nil error:[self error:3 text:text]];
         return;
@@ -769,7 +770,7 @@ willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLReques
             }
         }
         if (!hasXDVDFS) {
-            [self finish:nil digest:nil error:[self error:19 text:@"ไฟล์ที่ได้รับไม่ใช่ภาพแผ่น Xbox 360/XDVDFS ที่รองรับ หรือเซิร์ฟเวอร์ส่งหน้าเว็บ/ไฟล์ผิดพลาดมาแทน"]]; 
+            [self finish:nil digest:nil error:[self error:19 text:PESTr(@"ไฟล์ที่ได้รับไม่ใช่ภาพแผ่น Xbox 360/XDVDFS ที่รองรับ หรือเซิร์ฟเวอร์ส่งหน้าเว็บ/ไฟล์ผิดพลาดมาแทน")]]; 
             return;
         }
     }
@@ -777,7 +778,7 @@ willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLReques
     [location getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
     if (!size || size.unsignedLongLongValue == 0 ||
         size.unsignedLongLongValue > kMaximumDownloadBytes) {
-        [self finish:nil digest:nil error:[self error:4 text:@"ขนาดไฟล์ไม่ถูกต้องหรือเกินขีดจำกัด 20 GB"]];
+        [self finish:nil digest:nil error:[self error:4 text:PESTr(@"ขนาดไฟล์ไม่ถูกต้องหรือเกินขีดจำกัด 20 GB")]];
         return;
     }
     // Avoid reading the entire multi-GB ISO a second time just to calculate
@@ -785,7 +786,7 @@ willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLReques
     // The installer performs authoritative XDVDFS, PES executable SHA-256,
     // and required CPK validation before it commits any game files.
     if (![NSFileManager.defaultManager isReadableFileAtPath:location.path]) {
-        [self finish:nil digest:nil error:[self error:5 text:@"เปิดไฟล์ดาวน์โหลดเพื่อตรวจสอบไม่ได้"]];
+        [self finish:nil digest:nil error:[self error:5 text:PESTr(@"เปิดไฟล์ดาวน์โหลดเพื่อตรวจสอบไม่ได้")]];
         return;
     }
     NSString *digest = nil;
@@ -808,7 +809,7 @@ willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLReques
         // imports and forbids the app from creating or writing files there
         // (NSFileWriteNoPermission). Use an app-owned folder instead.
         targetDir = [documents URLByAppendingPathComponent:@"PatchInbox" isDirectory:YES];
-        dirErrText = @"สร้างโฟลเดอร์ PES2018/PatchInbox ไม่สำเร็จ";
+        dirErrText = PESTr(@"สร้างโฟลเดอร์ PES2018/PatchInbox ไม่สำเร็จ");
         const char *ext = "bin";
         std::ifstream peek(location.path.UTF8String, std::ios::binary);
         char m[4] = {};
@@ -825,7 +826,7 @@ willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLReques
         // launcher scanner searches imported disc images in this folder, so a
         // relaunch can hand the file to the installer without a lost callback.
         targetDir = [documents URLByAppendingPathComponent:@"Downloads" isDirectory:YES];
-        dirErrText = @"สร้างโฟลเดอร์ PES2018/Downloads ไม่สำเร็จ";
+        dirErrText = PESTr(@"สร้างโฟลเดอร์ PES2018/Downloads ไม่สำเร็จ");
         name = [NSString stringWithFormat:@"PES2018-%@.iso", NSUUID.UUID.UUIDString];
     }
     NSError *directoryError = nil;
@@ -837,7 +838,7 @@ willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLReques
     NSURL *target = [targetDir URLByAppendingPathComponent:name];
     NSError *moveError = nil;
     if (![NSFileManager.defaultManager moveItemAtURL:location toURL:target error:&moveError]) {
-        [self finish:nil digest:nil error:moveError ?: [self error:7 text:@"ย้ายไฟล์ดาวน์โหลดเข้า Documents ไม่สำเร็จ"]];
+        [self finish:nil digest:nil error:moveError ?: [self error:7 text:PESTr(@"ย้ายไฟล์ดาวน์โหลดเข้า Documents ไม่สำเร็จ")]];
         return;
     }
     // Large game images are user content, but should not inflate device backups.
@@ -849,7 +850,7 @@ willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLReques
  didCompleteWithError:(NSError *)error {
     if (![self isCurrentDownloadTask:task]) return;
     if (error && error.code != NSURLErrorCancelled) [self finish:nil digest:nil error:error];
-    else if (error && !self.paused && self.completionBlock) [self finish:nil digest:nil error:[self error:9 text:@"ดาวน์โหลดถูกยกเลิก"]];
+    else if (error && !self.paused && self.completionBlock) [self finish:nil digest:nil error:[self error:9 text:PESTr(@"ดาวน์โหลดถูกยกเลิก")]];
 }
 
 - (void)finish:(NSURL *)url digest:(NSString *)digest error:(NSError *)error {

@@ -14,6 +14,7 @@
 // own choice, kept on the phone; the worker keeps the device id only to block
 // a spammer (chat_bans) and to hold each device to one message every 3 s.
 #import "chat.h"
+#import "lang.h"
 #import <UserNotifications/UserNotifications.h>
 
 namespace
@@ -122,7 +123,7 @@ namespace
 
     UILabel* title = [UILabel new];
     title.translatesAutoresizingMaskIntoConstraints = NO;
-    title.text = @"💬 แชทผู้เล่น";
+    title.text = PESTr(@"💬 แชทผู้เล่น");
     title.textColor = UIColor.whiteColor;
     title.font = [UIFont systemFontOfSize:17 weight:UIFontWeightBold];
     title.userInteractionEnabled = YES;
@@ -137,7 +138,7 @@ namespace
 
     UIButton* nameButton = [UIButton buttonWithType:UIButtonTypeSystem];
     nameButton.translatesAutoresizingMaskIntoConstraints = NO;
-    [nameButton setTitle:@"เปลี่ยนชื่อ" forState:UIControlStateNormal];
+    [nameButton setTitle:PESTr(@"เปลี่ยนชื่อ") forState:UIControlStateNormal];
     [nameButton setTitleColor:Lime() forState:UIControlStateNormal];
     [nameButton addTarget:self action:@selector(askName) forControlEvents:UIControlEventTouchUpInside];
     [card addSubview:nameButton];
@@ -152,7 +153,7 @@ namespace
 
     UIButton* close = [UIButton buttonWithType:UIButtonTypeSystem];
     close.translatesAutoresizingMaskIntoConstraints = NO;
-    [close setTitle:@"ปิด" forState:UIControlStateNormal];
+    [close setTitle:PESTr(@"ปิด") forState:UIControlStateNormal];
     [close setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
     [close addTarget:self action:@selector(closeTapped) forControlEvents:UIControlEventTouchUpInside];
     [card addSubview:close];
@@ -174,7 +175,7 @@ namespace
     _note.textColor = [UIColor colorWithWhite:1 alpha:0.6];
     _note.font = [UIFont systemFontOfSize:12];
     _note.textAlignment = NSTextAlignmentCenter;
-    _note.text = @"กำลังโหลดข้อความ…";
+    _note.text = PESTr(@"กำลังโหลดข้อความ…");
     [card addSubview:_note];
 
     _replyBar = [UIButton buttonWithType:UIButtonTypeCustom];
@@ -190,7 +191,7 @@ namespace
 
     _field = [UITextField new];
     _field.translatesAutoresizingMaskIntoConstraints = NO;
-    _field.placeholder = @"พิมพ์ข้อความ…";
+    _field.placeholder = PESTr(@"พิมพ์ข้อความ…");
     _field.textColor = UIColor.whiteColor;
     _field.backgroundColor = [UIColor colorWithWhite:1 alpha:0.08];
     _field.layer.cornerRadius = 10;
@@ -198,7 +199,7 @@ namespace
     _field.leftViewMode = UITextFieldViewModeAlways;
     _field.returnKeyType = UIReturnKeySend;
     _field.delegate = self;
-    _field.attributedPlaceholder = [[NSAttributedString alloc] initWithString:@"พิมพ์ข้อความ…"
+    _field.attributedPlaceholder = [[NSAttributedString alloc] initWithString:PESTr(@"พิมพ์ข้อความ…")
         attributes:@{NSForegroundColorAttributeName: [UIColor colorWithWhite:1 alpha:0.4]}];
     [card addSubview:_field];
 
@@ -222,7 +223,7 @@ namespace
 
     _send = [UIButton buttonWithType:UIButtonTypeSystem];
     _send.translatesAutoresizingMaskIntoConstraints = NO;
-    [_send setTitle:@"ส่ง" forState:UIControlStateNormal];
+    [_send setTitle:PESTr(@"ส่ง") forState:UIControlStateNormal];
     [_send setTitleColor:UIColor.blackColor forState:UIControlStateNormal];
     _send.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightBold];
     _send.backgroundColor = Lime();
@@ -312,18 +313,18 @@ namespace
 
 - (void)askName
 {
-    UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"ชื่อในแชท"
-        message:@"ตั้งชื่อที่จะให้คนอื่นเห็น (2–20 ตัวอักษร)" preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController* alert = [UIAlertController alertControllerWithTitle:PESTr(@"ชื่อในแชท")
+        message:PESTr(@"ตั้งชื่อที่จะให้คนอื่นเห็น (2–20 ตัวอักษร)") preferredStyle:UIAlertControllerStyleAlert];
     [alert addTextFieldWithConfigurationHandler:^(UITextField* f) {
         f.text = [NSUserDefaults.standardUserDefaults stringForKey:kNameKey];
-        f.placeholder = @"ชื่อเล่น";
+        f.placeholder = PESTr(@"ชื่อเล่น");
     }];
     __weak UIAlertController* weak = alert;
-    [alert addAction:[UIAlertAction actionWithTitle:@"ตกลง" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+    [alert addAction:[UIAlertAction actionWithTitle:PESTr(@"ตกลง") style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
         NSString* name = [weak.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
         if (name.length >= 2) [NSUserDefaults.standardUserDefaults setObject:[name substringToIndex:MIN(name.length, (NSUInteger)20)] forKey:kNameKey];
     }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"ยกเลิก" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:PESTr(@"ยกเลิก") style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 
@@ -347,12 +348,12 @@ namespace
             s->_loading = false;
             NSArray* list = [obj isKindOfClass:NSDictionary.class] ? obj[@"messages"] : nil;
             if (![list isKindOfClass:NSArray.class]) {
-                if (!s->_messages.count) s->_note.text = @"เชื่อมต่อแชทไม่ได้ ลองใหม่ภายหลัง";
+                if (!s->_messages.count) s->_note.text = PESTr(@"เชื่อมต่อแชทไม่ได้ ลองใหม่ภายหลัง");
                 return;
             }
             id on = obj[@"online"];
             if ([on isKindOfClass:NSNumber.class])
-                s->_online.text = [NSString stringWithFormat:@"🟢 ออนไลน์ %ld คน", MAX(1L, (long)[on longValue])];
+                s->_online.text = [NSString stringWithFormat:PESTr(@"🟢 ออนไลน์ %ld คน"), MAX(1L, (long)[on longValue])];
             for (NSDictionary* m in list) {
                 if (![m isKindOfClass:NSDictionary.class]) continue;
                 const long long mid = [m[@"id"] longLongValue];
@@ -364,7 +365,7 @@ namespace
             // Read up to here: the launcher's 💬 badge counts from this id.
             if (s->_lastId > [NSUserDefaults.standardUserDefaults doubleForKey:@"chat_last_seen"])
                 [NSUserDefaults.standardUserDefaults setDouble:(double)s->_lastId forKey:@"chat_last_seen"];
-            s->_note.text = s->_messages.count ? @"สุภาพกันนะครับ · กดค้างที่ข้อความเพื่อรีแอ็กหรือก๊อป" : @"ยังไม่มีข้อความ เริ่มทักทายได้เลย";
+            s->_note.text = s->_messages.count ? PESTr(@"สุภาพกันนะครับ · กดค้างที่ข้อความเพื่อรีแอ็กหรือก๊อป") : PESTr(@"ยังไม่มีข้อความ เริ่มทักทายได้เลย");
             BOOL reactionsChanged = NO;
             if ([obj[@"reactions"] isKindOfClass:NSArray.class]) {
                 NSMutableDictionary* all = [NSMutableDictionary dictionary];
@@ -444,7 +445,7 @@ namespace
     NSString* name = [NSUserDefaults.standardUserDefaults stringForKey:kNameKey];
     NSString* text = [_field.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (text.length > 200) text = [text substringToIndex:200];
-    _note.text = @"กำลังส่งรูป…";
+    _note.text = PESTr(@"กำลังส่งรูป…");
     _send.enabled = NO;
     _photo.enabled = NO;
     NSString* device = _device ?: @"";
@@ -454,7 +455,7 @@ namespace
         dispatch_async(dispatch_get_main_queue(), ^{
             PESChatViewController* s = weakSelf;
             if (!s) return;
-            if (!jpg) { s->_send.enabled = YES; s->_photo.enabled = YES; s->_note.text = @"รูปใหญ่เกินไป ลองรูปอื่น"; return; }
+            if (!jpg) { s->_send.enabled = YES; s->_photo.enabled = YES; s->_note.text = PESTr(@"รูปใหญ่เกินไป ลองรูปอื่น"); return; }
             [s post:@{@"device": device, @"name": name ?: @"", @"text": text ?: @"",
                       @"image": [jpg base64EncodedStringWithOptions:0]}];
         });
@@ -490,15 +491,15 @@ namespace
             const BOOL ok = [obj isKindOfClass:NSDictionary.class] && [obj[@"ok"] boolValue];
             if (ok) { s->_field.text = @""; [s cancelReply]; [s load]; return; }
             NSString* reason = [obj isKindOfClass:NSDictionary.class] ? obj[@"reason"] : nil;
-            if ([reason isEqual:@"slow"]) s->_note.text = @"ส่งถี่เกินไป รอสักครู่แล้วส่งใหม่";
-            else if ([reason isEqual:@"slow_image"]) s->_note.text = @"ส่งรูปได้ทุก 30 วินาที รอสักครู่นะครับ";
-            else if ([reason isEqual:@"big"]) s->_note.text = @"รูปใหญ่เกินไป ลองรูปอื่น";
-            else if ([reason isEqual:@"big_file"]) s->_note.text = @"ไฟล์ต้องไม่เกิน 1 MB";
-            else if ([reason isEqual:@"file_type"]) s->_note.text = @"ส่งไฟล์ชนิดนี้ไม่ได้ (ไฟล์เกม/ไฟล์บีบอัด)";
-            else if ([reason isEqual:@"slow_file"]) s->_note.text = @"ส่งไฟล์ได้นาทีละ 1 ไฟล์ รอสักครู่นะครับ";
-            else if ([reason isEqual:@"banned"]) s->_note.text = @"เครื่องนี้ถูกปิดการส่งข้อความ";
-            else if ([reason isEqual:@"name_taken"]) s->_note.text = @"ชื่อนี้เป็นของผู้พัฒนา กด \"เปลี่ยนชื่อ\" แล้วใช้ชื่ออื่นนะครับ";
-            else s->_note.text = @"ส่งไม่สำเร็จ ลองใหม่อีกครั้ง";
+            if ([reason isEqual:@"slow"]) s->_note.text = PESTr(@"ส่งถี่เกินไป รอสักครู่แล้วส่งใหม่");
+            else if ([reason isEqual:@"slow_image"]) s->_note.text = PESTr(@"ส่งรูปได้ทุก 30 วินาที รอสักครู่นะครับ");
+            else if ([reason isEqual:@"big"]) s->_note.text = PESTr(@"รูปใหญ่เกินไป ลองรูปอื่น");
+            else if ([reason isEqual:@"big_file"]) s->_note.text = PESTr(@"ไฟล์ต้องไม่เกิน 1 MB");
+            else if ([reason isEqual:@"file_type"]) s->_note.text = PESTr(@"ส่งไฟล์ชนิดนี้ไม่ได้ (ไฟล์เกม/ไฟล์บีบอัด)");
+            else if ([reason isEqual:@"slow_file"]) s->_note.text = PESTr(@"ส่งไฟล์ได้นาทีละ 1 ไฟล์ รอสักครู่นะครับ");
+            else if ([reason isEqual:@"banned"]) s->_note.text = PESTr(@"เครื่องนี้ถูกปิดการส่งข้อความ");
+            else if ([reason isEqual:@"name_taken"]) s->_note.text = PESTr(@"ชื่อนี้เป็นของผู้พัฒนา กด \"เปลี่ยนชื่อ\" แล้วใช้ชื่ออื่นนะครับ");
+            else s->_note.text = PESTr(@"ส่งไม่สำเร็จ ลองใหม่อีกครั้ง");
         });
     }] resume];
 }
@@ -528,7 +529,7 @@ namespace
     NSDictionary* body = @{NSForegroundColorAttributeName: UIColor.whiteColor, NSFontAttributeName: [UIFont systemFontOfSize:15]};
     if ([m[@"reply_to"] isKindOfClass:NSNumber.class] && [m[@"reply_to"] longLongValue] > 0) {
         NSString* rn = [m[@"reply_name"] isKindOfClass:NSString.class] ? m[@"reply_name"] : @"";
-        NSString* rt = [m[@"reply_text"] isKindOfClass:NSString.class] && [m[@"reply_text"] length] ? m[@"reply_text"] : @"(รูป/ไฟล์ หรือข้อความที่ถูกลบ)";
+        NSString* rt = [m[@"reply_text"] isKindOfClass:NSString.class] && [m[@"reply_text"] length] ? m[@"reply_text"] : PESTr(@"(รูป/ไฟล์ หรือข้อความที่ถูกลบ)");
         if (rt.length > 50) rt = [[rt substringToIndex:50] stringByAppendingString:@"…"];
         [s appendAttributedString:[[NSAttributedString alloc] initWithString:[NSString stringWithFormat:@"↩️ %@: %@\n", rn, rt] attributes:@{
             NSForegroundColorAttributeName: [UIColor colorWithWhite:1 alpha:0.5],
@@ -544,16 +545,16 @@ namespace
             a.bounds = CGRectMake(0, 0, floor(img.size.width * k), floor(img.size.height * k));
             [s appendAttributedString:[NSAttributedString attributedStringWithAttachment:a]];
         } else {
-            [s appendAttributedString:[[NSAttributedString alloc] initWithString:@"📷 กำลังโหลดรูป…" attributes:body]];
+            [s appendAttributedString:[[NSAttributedString alloc] initWithString:PESTr(@"📷 กำลังโหลดรูป…") attributes:body]];
             [self loadImage:imageId];
         }
         if (text.length) [s appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n" attributes:body]];
     }
     [s appendAttributedString:[[NSAttributedString alloc] initWithString:text attributes:body]];
     if ([m[@"file"] isKindOfClass:NSNumber.class] && [m[@"file"] longLongValue] > 0) {
-        NSString* fileName = [m[@"file_name"] isKindOfClass:NSString.class] ? m[@"file_name"] : @"ไฟล์";
+        NSString* fileName = [m[@"file_name"] isKindOfClass:NSString.class] ? m[@"file_name"] : PESTr(@"ไฟล์");
         const double kb = [m[@"file_size"] doubleValue] / 1024.0;
-        NSString* line = [NSString stringWithFormat:@"%@📎 %@ (%@) · แตะเพื่อเปิด", text.length ? @"\n" : @"", fileName,
+        NSString* line = [NSString stringWithFormat:PESTr(@"%@📎 %@ (%@) · แตะเพื่อเปิด"), text.length ? @"\n" : @"", fileName,
                           kb >= 1024 ? [NSString stringWithFormat:@"%.1f MB", kb / 1024.0] : [NSString stringWithFormat:@"%.0f KB", MAX(1.0, kb)]];
         [s appendAttributedString:[[NSAttributedString alloc] initWithString:line
             attributes:@{NSForegroundColorAttributeName: Lime(), NSFontAttributeName: [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold],
@@ -626,34 +627,34 @@ namespace
     if (g.state != UIGestureRecognizerStateBegan || self.presentedViewController) return;
     NSUserDefaults* ud = NSUserDefaults.standardUserDefaults;
     if ([ud stringForKey:kAdminKey].length) {
-        UIAlertController* a = [UIAlertController alertControllerWithTitle:@"โหมด dev" message:nil
+        UIAlertController* a = [UIAlertController alertControllerWithTitle:PESTr(@"โหมด dev") message:nil
                                                             preferredStyle:UIAlertControllerStyleAlert];
-        [a addAction:[UIAlertAction actionWithTitle:@"🧹 ล้างแชททั้งหมด" style:UIAlertActionStyleDestructive handler:^(UIAlertAction*) {
-            UIAlertController* sure = [UIAlertController alertControllerWithTitle:@"ล้างแชททั้งหมด?"
-                message:@"ข้อความทุกข้อความจะหายจากทุกเครื่อง" preferredStyle:UIAlertControllerStyleAlert];
-            [sure addAction:[UIAlertAction actionWithTitle:@"ล้างเลย" style:UIAlertActionStyleDestructive handler:^(UIAlertAction*) {
-                [self admin:@{@"action": @"clear"} done:@"ล้างแชทแล้ว"];
+        [a addAction:[UIAlertAction actionWithTitle:PESTr(@"🧹 ล้างแชททั้งหมด") style:UIAlertActionStyleDestructive handler:^(UIAlertAction*) {
+            UIAlertController* sure = [UIAlertController alertControllerWithTitle:PESTr(@"ล้างแชททั้งหมด?")
+                message:PESTr(@"ข้อความทุกข้อความจะหายจากทุกเครื่อง") preferredStyle:UIAlertControllerStyleAlert];
+            [sure addAction:[UIAlertAction actionWithTitle:PESTr(@"ล้างเลย") style:UIAlertActionStyleDestructive handler:^(UIAlertAction*) {
+                [self admin:@{@"action": @"clear"} done:PESTr(@"ล้างแชทแล้ว")];
             }]];
-            [sure addAction:[UIAlertAction actionWithTitle:@"ยกเลิก" style:UIAlertActionStyleCancel handler:nil]];
+            [sure addAction:[UIAlertAction actionWithTitle:PESTr(@"ยกเลิก") style:UIAlertActionStyleCancel handler:nil]];
             [self presentViewController:sure animated:YES completion:nil];
         }]];
-        [a addAction:[UIAlertAction actionWithTitle:@"ยกเลิกแบนทุกคน" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
-            [self admin:@{@"action": @"unban_all"} done:@"ยกเลิกแบนทุกคนแล้ว"];
+        [a addAction:[UIAlertAction actionWithTitle:PESTr(@"ยกเลิกแบนทุกคน") style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+            [self admin:@{@"action": @"unban_all"} done:PESTr(@"ยกเลิกแบนทุกคนแล้ว")];
         }]];
-        [a addAction:[UIAlertAction actionWithTitle:@"ออกจากโหมด dev" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+        [a addAction:[UIAlertAction actionWithTitle:PESTr(@"ออกจากโหมด dev") style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
             [ud removeObjectForKey:kAdminKey];
-            self->_note.text = @"ออกจากโหมด dev แล้ว";
+            self->_note.text = PESTr(@"ออกจากโหมด dev แล้ว");
         }]];
-        [a addAction:[UIAlertAction actionWithTitle:@"ปิด" style:UIAlertActionStyleCancel handler:nil]];
+        [a addAction:[UIAlertAction actionWithTitle:PESTr(@"ปิด") style:UIAlertActionStyleCancel handler:nil]];
         [self presentViewController:a animated:YES completion:nil];
         return;
     }
-    UIAlertController* a = [UIAlertController alertControllerWithTitle:@"โหมด dev" message:@"ใส่รหัส ADMIN_KEY"
+    UIAlertController* a = [UIAlertController alertControllerWithTitle:PESTr(@"โหมด dev") message:PESTr(@"ใส่รหัส ADMIN_KEY")
                                                         preferredStyle:UIAlertControllerStyleAlert];
     [a addTextFieldWithConfigurationHandler:^(UITextField* f) { f.secureTextEntry = YES; }];
-    [a addAction:[UIAlertAction actionWithTitle:@"ยกเลิก" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:PESTr(@"ยกเลิก") style:UIAlertActionStyleCancel handler:nil]];
     __weak UIAlertController* weakAlert = a;
-    [a addAction:[UIAlertAction actionWithTitle:@"เข้า" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+    [a addAction:[UIAlertAction actionWithTitle:PESTr(@"เข้า") style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
         NSString* key = weakAlert.textFields.firstObject.text ?: @"";
         [self admin:@{@"action": @"check", @"admin": key} done:nil];
     }]];
@@ -680,12 +681,12 @@ namespace
             if (!s) return;
             if (check) {
                 if (ok) [NSUserDefaults.standardUserDefaults setObject:body[@"admin"] forKey:kAdminKey];
-                s->_note.text = ok ? @"เข้าโหมด dev แล้ว · ข้อความใหม่ของคุณจะเป็นชื่อสีแดง"
-                                   : (error ? @"เชื่อมต่อไม่ได้ ลองใหม่" : @"รหัสไม่ถูกต้อง");
+                s->_note.text = ok ? PESTr(@"เข้าโหมด dev แล้ว · ข้อความใหม่ของคุณจะเป็นชื่อสีแดง")
+                                   : (error ? PESTr(@"เชื่อมต่อไม่ได้ ลองใหม่") : PESTr(@"รหัสไม่ถูกต้อง"));
                 return;
             }
-            if (!ok) { s->_note.text = error ? @"เชื่อมต่อไม่ได้ ลองใหม่" : @"ทำไม่สำเร็จ (รหัส dev อาจเปลี่ยน)"; return; }
-            s->_note.text = doneText ?: @"เรียบร้อย";
+            if (!ok) { s->_note.text = error ? PESTr(@"เชื่อมต่อไม่ได้ ลองใหม่") : PESTr(@"ทำไม่สำเร็จ (รหัส dev อาจเปลี่ยน)"); return; }
+            s->_note.text = doneText ?: PESTr(@"เรียบร้อย");
             [s load];
         });
     }] resume];
@@ -695,7 +696,7 @@ namespace
 {
     NSDictionary* m = [self messageForTag:b.tag];
     [self closeMenu];
-    if (m) [self admin:@{@"action": @"hide", @"id": m[@"id"] ?: @0} done:@"ลบข้อความแล้ว"];
+    if (m) [self admin:@{@"action": @"hide", @"id": m[@"id"] ?: @0} done:PESTr(@"ลบข้อความแล้ว")];
 }
 
 - (void)adminBanTapped:(UIButton*)b
@@ -704,12 +705,12 @@ namespace
     [self closeMenu];
     if (!m) return;
     NSString* name = [m[@"name"] isKindOfClass:NSString.class] ? m[@"name"] : @"";
-    UIAlertController* sure = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"แบน %@?", name]
-        message:@"เครื่องนี้จะส่งข้อความไม่ได้อีก และข้อความทั้งหมดของเขาจะหายไป" preferredStyle:UIAlertControllerStyleAlert];
-    [sure addAction:[UIAlertAction actionWithTitle:@"แบน" style:UIAlertActionStyleDestructive handler:^(UIAlertAction*) {
-        [self admin:@{@"action": @"ban", @"id": m[@"id"] ?: @0} done:[NSString stringWithFormat:@"แบน %@ แล้ว", name]];
+    UIAlertController* sure = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:PESTr(@"แบน %@?"), name]
+        message:PESTr(@"เครื่องนี้จะส่งข้อความไม่ได้อีก และข้อความทั้งหมดของเขาจะหายไป") preferredStyle:UIAlertControllerStyleAlert];
+    [sure addAction:[UIAlertAction actionWithTitle:PESTr(@"แบน") style:UIAlertActionStyleDestructive handler:^(UIAlertAction*) {
+        [self admin:@{@"action": @"ban", @"id": m[@"id"] ?: @0} done:[NSString stringWithFormat:PESTr(@"แบน %@ แล้ว"), name]];
     }]];
-    [sure addAction:[UIAlertAction actionWithTitle:@"ยกเลิก" style:UIAlertActionStyleCancel handler:nil]];
+    [sure addAction:[UIAlertAction actionWithTitle:PESTr(@"ยกเลิก") style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:sure animated:YES completion:nil];
 }
 
@@ -724,7 +725,7 @@ namespace
     const bool on = !PESChatNotifyOn();
     [NSUserDefaults.standardUserDefaults setBool:!on forKey:@"chat_notify_off"];
     [self showBell];
-    _note.text = on ? @"เปิดแจ้งเตือนแชทแล้ว" : @"ปิดแจ้งเตือนแชทแล้ว";
+    _note.text = on ? PESTr(@"เปิดแจ้งเตือนแชทแล้ว") : PESTr(@"ปิดแจ้งเตือนแชทแล้ว");
     if (on) PESChatAskNotifyPermission();
 }
 
@@ -748,11 +749,11 @@ namespace
     [url getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
     NSData* data = (size && size.unsignedLongLongValue <= kMaxFile) ? [NSData dataWithContentsOfURL:url] : nil;
     if (scoped) [url stopAccessingSecurityScopedResource];
-    if (!data || data.length > kMaxFile || data.length == 0) { _note.text = @"ไฟล์ต้องไม่เกิน 1 MB"; return; }
+    if (!data || data.length > kMaxFile || data.length == 0) { _note.text = PESTr(@"ไฟล์ต้องไม่เกิน 1 MB"); return; }
     NSString* name = [NSUserDefaults.standardUserDefaults stringForKey:kNameKey];
     NSString* text = [_field.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (text.length > 200) text = [text substringToIndex:200];
-    _note.text = @"กำลังส่งไฟล์…";
+    _note.text = PESTr(@"กำลังส่งไฟล์…");
     [self post:@{@"device": _device ?: @"", @"name": name ?: @"", @"text": text ?: @"",
                  @"file": [data base64EncodedStringWithOptions:0], @"file_name": url.lastPathComponent ?: @"file"}];
 }
@@ -766,7 +767,7 @@ namespace
     NSString* name = [m[@"file_name"] isKindOfClass:NSString.class] && [m[@"file_name"] length] ? m[@"file_name"] : @"file";
     name = [name stringByReplacingOccurrencesOfString:@"/" withString:@"_"];
     NSURL* url = [NSURL URLWithString:[NSString stringWithFormat:@"%@/chat/file?id=%lld", _server, [m[@"file"] longLongValue]]];
-    _note.text = @"กำลังโหลดไฟล์…";
+    _note.text = PESTr(@"กำลังโหลดไฟล์…");
     __weak PESChatViewController* weakSelf = self;
     [[NSURLSession.sharedSession dataTaskWithURL:url completionHandler:^(NSData* data, NSURLResponse* resp, NSError* error) {
         NSURL* saved = nil;
@@ -779,8 +780,8 @@ namespace
         dispatch_async(dispatch_get_main_queue(), ^{
             PESChatViewController* s = weakSelf;
             if (!s) return;
-            if (!saved) { s->_note.text = @"โหลดไฟล์ไม่สำเร็จ ลองใหม่อีกครั้ง"; return; }
-            s->_note.text = @"สุภาพกันนะครับ · กดค้างที่ข้อความเพื่อรีแอ็กหรือก๊อป";
+            if (!saved) { s->_note.text = PESTr(@"โหลดไฟล์ไม่สำเร็จ ลองใหม่อีกครั้ง"); return; }
+            s->_note.text = PESTr(@"สุภาพกันนะครับ · กดค้างที่ข้อความเพื่อรีแอ็กหรือก๊อป");
             UIActivityViewController* share = [[UIActivityViewController alloc] initWithActivityItems:@[ saved ] applicationActivities:nil];
             share.popoverPresentationController.sourceView = source ?: s.view;
             share.popoverPresentationController.sourceRect = source ? source.bounds : CGRectMake(s.view.bounds.size.width / 2, s.view.bounds.size.height / 2, 1, 1);
@@ -837,19 +838,19 @@ namespace
 
     // Copy, and save photo / open file where the message has one.
     NSMutableArray<UIButton*>* actions = [NSMutableArray array];
-    [actions addObject:[self menuButton:@"↩️ ตอบกลับ" action:@selector(replyTapped:) row:ip.row]];
+    [actions addObject:[self menuButton:PESTr(@"↩️ ตอบกลับ") action:@selector(replyTapped:) row:ip.row]];
     NSString* text = [m[@"text"] isKindOfClass:NSString.class] ? m[@"text"] : @"";
-    if (text.length) [actions addObject:[self menuButton:@"📋 คัดลอกข้อความ" action:@selector(copyTapped:) row:ip.row]];
+    if (text.length) [actions addObject:[self menuButton:PESTr(@"📋 คัดลอกข้อความ") action:@selector(copyTapped:) row:ip.row]];
     if ([self imageIdOf:m] && [_images objectForKey:[self imageIdOf:m]])
-        [actions addObject:[self menuButton:@"💾 บันทึกรูป" action:@selector(saveImageTapped:) row:ip.row]];
+        [actions addObject:[self menuButton:PESTr(@"💾 บันทึกรูป") action:@selector(saveImageTapped:) row:ip.row]];
     if ([m[@"file"] isKindOfClass:NSNumber.class] && [m[@"file"] longLongValue] > 0)
-        [actions addObject:[self menuButton:@"📎 เปิดไฟล์" action:@selector(openFileTapped:) row:ip.row]];
+        [actions addObject:[self menuButton:PESTr(@"📎 เปิดไฟล์") action:@selector(openFileTapped:) row:ip.row]];
     if ([NSUserDefaults.standardUserDefaults stringForKey:kAdminKey].length) {
-        UIButton* del = [self menuButton:@"🗑 ลบข้อความนี้" action:@selector(adminHideTapped:) row:ip.row];
+        UIButton* del = [self menuButton:PESTr(@"🗑 ลบข้อความนี้") action:@selector(adminHideTapped:) row:ip.row];
         [del setTitleColor:DevRed() forState:UIControlStateNormal];
         [actions addObject:del];
         if (!([m[@"dev"] isKindOfClass:NSNumber.class] && [m[@"dev"] boolValue])) {
-            UIButton* ban = [self menuButton:@"⛔ แบนคนนี้ + ลบข้อความทั้งหมดของเขา" action:@selector(adminBanTapped:) row:ip.row];
+            UIButton* ban = [self menuButton:PESTr(@"⛔ แบนคนนี้ + ลบข้อความทั้งหมดของเขา") action:@selector(adminBanTapped:) row:ip.row];
             [ban setTitleColor:DevRed() forState:UIControlStateNormal];
             [actions addObject:ban];
         }
@@ -907,7 +908,7 @@ namespace
     _replyTo = m;
     NSString* name = [m[@"name"] isKindOfClass:NSString.class] ? m[@"name"] : @"";
     NSString* text = [m[@"text"] isKindOfClass:NSString.class] && [m[@"text"] length] ? m[@"text"] : @"📷/📎";
-    [_replyBar setTitle:[NSString stringWithFormat:@"  ↩️ ตอบกลับ %@: %@   ✕  ", name, text] forState:UIControlStateNormal];
+    [_replyBar setTitle:[NSString stringWithFormat:PESTr(@"  ↩️ ตอบกลับ %@: %@   ✕  "), name, text] forState:UIControlStateNormal];
     _replyBar.hidden = NO;
     [_field becomeFirstResponder];
 }
@@ -923,7 +924,7 @@ namespace
     NSDictionary* m = [self messageForTag:b.tag];
     if ([m[@"text"] isKindOfClass:NSString.class]) UIPasteboard.generalPasteboard.string = m[@"text"];
     [self closeMenu];
-    _note.text = @"คัดลอกข้อความแล้ว";
+    _note.text = PESTr(@"คัดลอกข้อความแล้ว");
 }
 
 - (void)saveImageTapped:(UIButton*)b
@@ -1016,10 +1017,10 @@ static NSString* ChatPreview(NSDictionary* m)
 {
     NSString* text = [m[@"text"] isKindOfClass:NSString.class] ? m[@"text"] : @"";
     if (text.length) return text;
-    if ([m[@"image"] isKindOfClass:NSNumber.class]) return @"📷 ส่งรูป";
+    if ([m[@"image"] isKindOfClass:NSNumber.class]) return PESTr(@"📷 ส่งรูป");
     if ([m[@"file"] isKindOfClass:NSNumber.class])
-        return [NSString stringWithFormat:@"📎 %@", [m[@"file_name"] isKindOfClass:NSString.class] ? m[@"file_name"] : @"ไฟล์"];
-    return @"ข้อความใหม่";
+        return [NSString stringWithFormat:@"📎 %@", [m[@"file_name"] isKindOfClass:NSString.class] ? m[@"file_name"] : PESTr(@"ไฟล์")];
+    return PESTr(@"ข้อความใหม่");
 }
 
 void PESChatBackgroundCheck(void (^done)(BOOL newData))
@@ -1041,8 +1042,8 @@ void PESChatBackgroundCheck(void (^done)(BOOL newData))
             NSArray<NSDictionary*>* shown = fresh.count > 3 ? @[ fresh.lastObject ] : fresh;
             for (NSDictionary* m in shown) {
                 UNMutableNotificationContent* c = [UNMutableNotificationContent new];
-                NSString* name = [m[@"name"] isKindOfClass:NSString.class] ? m[@"name"] : @"แชท";
-                c.title = fresh.count > 3 ? [NSString stringWithFormat:@"💬 แชท PES 2018 · %lu ข้อความใหม่", (unsigned long)fresh.count]
+                NSString* name = [m[@"name"] isKindOfClass:NSString.class] ? m[@"name"] : PESTr(@"แชท");
+                c.title = fresh.count > 3 ? [NSString stringWithFormat:PESTr(@"💬 แชท PES 2018 · %lu ข้อความใหม่"), (unsigned long)fresh.count]
                                           : [NSString stringWithFormat:@"💬 %@", name];
                 c.body = fresh.count > 3 ? [NSString stringWithFormat:@"%@: %@", name, ChatPreview(m)] : ChatPreview(m);
                 c.sound = UNNotificationSound.defaultSound;
