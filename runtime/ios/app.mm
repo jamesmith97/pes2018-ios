@@ -509,6 +509,29 @@ namespace
         // and rewriting them at every launch silently discards the player's choices.
 
         NSString* resolution = [d stringForKey:@"resolution"] ?: @"native";
+        // A phone whose app was signed without increased-memory-limit gets about
+        // 57% of its RAM (~2.35 GB on a 4 GB iPhone). Crash reports from build 98
+        // showed such phones ending at 2.3 GB with the texture budget already at
+        // its floor, so the extra cost of the heavier settings is what tips them
+        // over. Run them at the lightest picture whatever the settings say,
+        // without rewriting the settings: once the player re-signs with the
+        // entitlement, their choices come back.
+        const uint32_t launchAllowedMB = android::perf::AvailableMemoryMB();
+        const uint32_t launchTotalMB = android::perf::TotalMemoryMB();
+        const bool lockedMemory = launchAllowedMB < 3500 && launchTotalMB > 0 &&
+                                  launchAllowedMB * 100u < launchTotalMB * 68u;
+        if (lockedMemory)
+        {
+            if (![resolution isEqualToString:@"native"] && ![resolution isEqualToString:@"performance"])
+                resolution = @"performance";
+            setenv("PES17_NO_MSAA", "1", 1);
+            setenv("PES17_SHADOW_SCALE", "1", 1);
+            setenv("PES17_LOD_BIAS", "0", 1);
+            setenv("PES17_FORCE_ANISO", "0", 1);
+            if (![[d objectForKey:@"crowd"] isEqual:@NO]) setenv("PES17_CROWD_REDUCED", "1", 1);
+            LOGI("ios: memory not increased (%u of %u MB allowed); lightest picture for this run",
+                 launchAllowedMB, launchTotalMB);
+        }
         // HD (PES17_SCALE=2, 1440p) was dropped: its render targets filled the
         // texture budget and the players and crowd went black. A phone left on
         // it moves to the 1080p scene-scale mode, which is lighter.
@@ -589,7 +612,10 @@ namespace
         // these with setenv(,0) (no overwrite), so setting them here wins.
         if (lowMemory)
         {
-            const uint32_t tightTexMB = std::clamp(allowedMB / 8, 224u, 320u);
+            // Without the entitlement, a tenth: those phones hit the ceiling with
+            // a 289 MB budget (crash reports, build 98).
+            const uint32_t tightTexMB = lockedMemory ? std::clamp(allowedMB / 10, 160u, 224u)
+                                                     : std::clamp(allowedMB / 8, 224u, 320u);
             char buf[16];
             std::snprintf(buf, sizeof buf, "%u", tightTexMB);
             setenv("PES17_TEXTURE_BUDGET_MB", buf, 1);
@@ -2829,6 +2855,30 @@ static NSDictionary* PESFetchRanking(NSString* server)
     return totalMB > 0 && allowedMB * 100u >= totalMB * 68u; // >=68% of RAM = entitlement granted
 }
 
+// Crash reports from build 98 were all 4 GB phones signed without the
+// increased-memory-limit entitlement, ending at ~2.3 GB. Say so at launch,
+// until the player turns the reminder off.
+- (void)warnIfMemoryLocked
+{
+    if (g_started.load() || self.presentedViewController || [self memoryIsUnlocked]) return;
+    NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
+    if ([d boolForKey:@"mem_warn_off"]) return;
+    const uint32_t allowedMB = android::perf::AvailableMemoryMB();
+    const uint32_t totalMB = android::perf::TotalMemoryMB();
+    NSString* body = [NSString stringWithFormat:
+        PESTr(@"แอพได้ใช้แรมแค่ %u จาก %u MB จึงอาจเด้งระหว่างเตะหรือตอนแก้ไขนักเตะ\n\n"
+         "แก้ได้โดยเซ็นแอพใหม่แบบเปิดตัวเลือกเพิ่มหน่วยความจำ (increased memory limit) "
+         "เช่น AltStore Classic 2.2+ หรือ ESign แล้วป้ายมุมจอจะขึ้นว่า \"เพิ่มแรมแล้ว\"\n\n"
+         "ระหว่างนี้แอพจะใช้ภาพแบบเบาที่สุดให้อัตโนมัติ เพื่อลดการเด้ง"),
+        allowedMB, totalMB];
+    UIAlertController* a = [UIAlertController alertControllerWithTitle:PESTr(@"⚠ ยังไม่ได้เพิ่มแรม")
+        message:body preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:PESTr(@"ไม่ต้องเตือนอีก") style:UIAlertActionStyleDefault
+                                        handler:^(UIAlertAction*) { [d setBool:YES forKey:@"mem_warn_off"]; }]];
+    [a addAction:[UIAlertAction actionWithTitle:PESTr(@"ตกลง") style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+
 - (void)refreshMemoryBadge:(UILabel*)mem
 {
     if (!mem) mem = (UILabel*)[_launcher viewWithTag:1705];
@@ -4874,6 +4924,9 @@ static NSString* PESSizeText(unsigned long long n)
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, int64_t(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (!self.presentedViewController && !g_started.load())
             PESReportsOfferCrash(self, [NSUserDefaults.standardUserDefaults stringForKey:@"stats_url"]);
+    });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, int64_t(4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [self warnIfMemoryLocked];
     });
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(launcherMusicSettingChanged)
                                                name:NSUserDefaultsDidChangeNotification object:nil];

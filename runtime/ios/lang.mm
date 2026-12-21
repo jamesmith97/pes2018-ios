@@ -123,6 +123,10 @@ NSString* PESTr(NSString* thai)
         @"Mac: เปิด Finder เลือก iPhone → แท็บ Files → ลากไฟล์ ISO (หรือ Game18-1…5 ทุกส่วน) ไปวางในโฟลเดอร์ PES2018\n\nAirDrop: ส่งไฟล์มาที่ iPhone แล้วเลือกบันทึกลง Files → On My iPhone → PES2018\n\nWindows: ใช้แอป Apple Devices / iTunes → File Sharing → PES2018\n\nเสร็จแล้วเปิดแอปใหม่ แอปจะเจอไฟล์และติดตั้งให้เอง": @"Mac: open Finder, choose the iPhone → Files tab → drag the ISO (or all Game18-1…5 parts) into the PES2018 folder\n\nAirDrop: send the file to the iPhone and save it to Files → On My iPhone → PES2018\n\nWindows: use Apple Devices / iTunes → File Sharing → PES2018\n\nThen reopen the app; it finds the file and installs it",
         @"เข้าใจแล้ว": @"Got it",
         @"🔓 เพิ่มแรมแล้ว · %u MB": @"🔓 RAM increased · %u MB",
+        @"⚠ ยังไม่ได้เพิ่มแรม": @"⚠ RAM not increased",
+        @"ไม่ต้องเตือนอีก": @"Don't remind me",
+        @"แอพได้ใช้แรมแค่ %u จาก %u MB จึงอาจเด้งระหว่างเตะหรือตอนแก้ไขนักเตะ\n\nแก้ได้โดยเซ็นแอพใหม่แบบเปิดตัวเลือกเพิ่มหน่วยความจำ (increased memory limit) เช่น AltStore Classic 2.2+ หรือ ESign แล้วป้ายมุมจอจะขึ้นว่า \"เพิ่มแรมแล้ว\"\n\nระหว่างนี้แอพจะใช้ภาพแบบเบาที่สุดให้อัตโนมัติ เพื่อลดการเด้ง":
+            @"The app may use only %u of %u MB of RAM, so it can close during a match or while editing players.\n\nRe-sign the app with the increased memory limit option (for example AltStore Classic 2.2+ or ESign); the corner badge will then say \"RAM increased\".\n\nUntil then the app uses the lightest picture settings to avoid crashes.",
         @"🔒 ยังไม่เพิ่มแรม (เสี่ยงเด้ง) · %u/%u MB · แตะ": @"🔒 RAM not increased (may crash) · %u/%u MB · tap",
         @"✓ หน่วยความจำพร้อมใช้งาน": @"✓ Memory ready",
         @"⚠ แอพได้หน่วยความจำน้อยกว่าที่ควร": @"⚠ The app got less memory than it should",
