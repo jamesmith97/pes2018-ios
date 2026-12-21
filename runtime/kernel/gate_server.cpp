@@ -25,6 +25,15 @@
 
 #include <zlib.h>
 
+#include <cerrno>
+#include <cstdlib>
+#include <fcntl.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
 #include <cstdio>
 #include <ctime>
 #include <cstring>
@@ -277,6 +286,8 @@ namespace
     {
         std::vector<uint8_t> in, out;
         uint32_t sequence = 0;
+        int remote = -1;                 // socket to the shared server, or -1: answer here
+        std::vector<uint8_t> fromServer; // the server's bytes, split into packets for the log
     };
 
     std::mutex g_lock;
@@ -440,8 +451,9 @@ namespace
         Frame(c, p.out);
     }
 
-    // One whole packet from the title: header (24) + body.
-    void Take(Connection& c, std::vector<uint8_t> packet)
+    // One whole packet from the title (or, with "answer" false, from the shared
+    // server): header (24) + body.
+    void Take(Connection& c, std::vector<uint8_t> packet, bool answer = true)
     {
         for (size_t k = 0; k < packet.size(); k++) packet[k] ^= kXor[k % 4];
         std::vector<uint8_t> body(packet.begin() + 24, packet.end());
@@ -469,8 +481,84 @@ namespace
         Value message;
         if (!Read(q, q + payload.size(), message))
         { Log(std::string("gate <- packet ") + head + ", not msgpack"); return; }
+        if (!answer) { Log(std::string("gate -> (server) ") + Show(message)); return; }
         Log(std::string("gate <- [") + head + "] " + Show(message));
-        Answer(c, message);
+        if (c.remote < 0) Answer(c, message);
+    }
+
+    // Split a byte stream into whole packets (24-byte header + body) for Take.
+    void Packets(Connection& c, std::vector<uint8_t>& stream, bool answer)
+    {
+        while (stream.size() >= 24)
+        {
+            const uint32_t bodyLength = ((stream[2] ^ kXor[2]) << 8) | (stream[3] ^ kXor[3]);
+            if (stream.size() < 24 + bodyLength) break;
+            std::vector<uint8_t> packet(stream.begin(), stream.begin() + 24 + bodyLength);
+            stream.erase(stream.begin(), stream.begin() + 24 + bodyLength);
+            Take(c, std::move(packet), answer);
+        }
+    }
+
+    // ---- the shared server (PES18_ONLINE_SERVER = "host" or "host:port") -----
+    // The title's bytes go there unchanged and its answers come back unchanged;
+    // the packets are still decoded here for the log. Without the setting, or if
+    // the server can't be reached, the app answers by itself as before.
+    int ConnectRemote()
+    {
+        const char* setting = std::getenv("PES18_ONLINE_SERVER");
+        if (!setting || !*setting) return -1;
+        std::string host = setting, port = "27000";
+        if (const size_t colon = host.rfind(':'); colon != std::string::npos && host.find(':') == colon)
+        { port = host.substr(colon + 1); host.resize(colon); }
+        addrinfo hints{}, *found = nullptr;
+        hints.ai_family = AF_UNSPEC;
+        hints.ai_socktype = SOCK_STREAM;
+        if (getaddrinfo(host.c_str(), port.c_str(), &hints, &found) != 0 || !found)
+        { Log("gate: can't find the server " + host + ", answering in the app"); return -1; }
+        int fd = -1;
+        for (addrinfo* a = found; a && fd < 0; a = a->ai_next)
+        {
+            fd = ::socket(a->ai_family, a->ai_socktype, a->ai_protocol);
+            if (fd < 0) continue;
+            timeval tv{ 5, 0 };
+            setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+            int one = 1;
+            setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+#ifdef SO_NOSIGPIPE
+            setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+#endif
+            if (::connect(fd, a->ai_addr, a->ai_addrlen) != 0) { ::close(fd); fd = -1; }
+        }
+        freeaddrinfo(found);
+        if (fd < 0) { Log("gate: can't reach the server " + host + ":" + port + ", answering in the app"); return -1; }
+        fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK);
+        Log("gate: connected to the server " + host + ":" + port);
+        return fd;
+    }
+
+    // Move whatever the server has sent into the title's queue.
+    void PullRemote(Connection& c)
+    {
+        if (c.remote < 0) return;
+        uint8_t buffer[16384];
+        for (;;)
+        {
+            const ssize_t n = ::recv(c.remote, buffer, sizeof buffer, 0);
+            if (n > 0)
+            {
+                c.out.insert(c.out.end(), buffer, buffer + n);
+                c.fromServer.insert(c.fromServer.end(), buffer, buffer + n);
+                Packets(c, c.fromServer, false);
+                continue;
+            }
+            if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK))
+            {
+                Log("gate: the server closed the connection");
+                ::close(c.remote);
+                c.remote = -2;   // stays "remote" so the app doesn't start answering mid-session
+            }
+            return;
+        }
     }
 }
 
@@ -487,13 +575,18 @@ void gate::SetKey(const uint8_t* key, uint32_t length)
 void gate::Connected(uint32_t socket)
 {
     std::lock_guard g(g_lock);
-    g_connections[socket] = Connection{};
+    Connection c;
+    c.remote = ConnectRemote();
+    g_connections[socket] = std::move(c);
 }
 
 void gate::Closed(uint32_t socket)
 {
     std::lock_guard g(g_lock);
-    g_connections.erase(socket);
+    auto it = g_connections.find(socket);
+    if (it == g_connections.end()) return;
+    if (it->second.remote >= 0) ::close(it->second.remote);
+    g_connections.erase(it);
 }
 
 void gate::Sent(uint32_t socket, const uint8_t* data, uint32_t length)
@@ -502,29 +595,37 @@ void gate::Sent(uint32_t socket, const uint8_t* data, uint32_t length)
     auto it = g_connections.find(socket);
     if (it == g_connections.end()) return;
     Connection& c = it->second;
-    c.in.insert(c.in.end(), data, data + length);
-    while (c.in.size() >= 24)
+    if (c.remote >= 0)
     {
-        const uint32_t bodyLength = ((c.in[2] ^ kXor[2]) << 8) | (c.in[3] ^ kXor[3]);
-        if (c.in.size() < 24 + bodyLength) break;
-        std::vector<uint8_t> packet(c.in.begin(), c.in.begin() + 24 + bodyLength);
-        c.in.erase(c.in.begin(), c.in.begin() + 24 + bodyLength);
-        Take(c, std::move(packet));
+        for (uint32_t done = 0; done < length;)
+        {
+            const ssize_t n = ::send(c.remote, data + done, length - done, 0);
+            if (n > 0) { done += uint32_t(n); continue; }
+            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) { usleep(1000); continue; }
+            Log("gate: sending to the server failed");
+            break;
+        }
     }
+    c.in.insert(c.in.end(), data, data + length);
+    Packets(c, c.in, true);
 }
 
 bool gate::Readable(uint32_t socket)
 {
     std::lock_guard g(g_lock);
     auto it = g_connections.find(socket);
-    return it != g_connections.end() && !it->second.out.empty();
+    if (it == g_connections.end()) return false;
+    PullRemote(it->second);
+    return !it->second.out.empty();
 }
 
 int gate::Receive(uint32_t socket, uint8_t* out, uint32_t max)
 {
     std::lock_guard g(g_lock);
     auto it = g_connections.find(socket);
-    if (it == g_connections.end() || it->second.out.empty()) return -1;
+    if (it == g_connections.end()) return -1;
+    PullRemote(it->second);
+    if (it->second.out.empty()) return -1;
     auto& q = it->second.out;
     const uint32_t n = std::min<uint32_t>(max, uint32_t(q.size()));
     std::memcpy(out, q.data(), n);

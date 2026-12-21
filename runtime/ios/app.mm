@@ -426,7 +426,7 @@ namespace
                                          "PES17_DYNAMIC_SCALE", "PES17_HEAT_SCALE", "PES17_LOAD_SCALE", "PES17_SCENE_SCALE", "PES17_NO_CROWD",
                                          "PES17_NO_MSAA", "PES17_MSAA", "PES17_BC_ASTC",
                                          "PES17_TEXTURE_STORE", "PES17_TEXTURE_STORE_MB", "PES17_ASPECT", "PES17_FRAMEGEN",
-                                         "PES18_ONLINE_PROBE" };
+                                         "PES18_ONLINE_PROBE", "PES18_ONLINE_SERVER" };
         for (const char* key : optionalKeys) unsetenv(key);
         // Settings.bundle's DefaultValues only reach NSUserDefaults once the
         // page has been opened, so the same defaults are registered here.
@@ -563,6 +563,9 @@ namespace
         if ([aa isEqualToString:@"4"]) setenv("PES17_MSAA", "4", 0);
         // Online test: report Live sign-in and log the title's server calls (kernel/net_probe.cpp).
         if ([d boolForKey:@"online_probe"]) setenv("PES18_ONLINE_PROBE", "1", 0);
+        // The shared server from updates.json; without one the app answers itself (gate_server.cpp).
+        NSString* onlineServer = [d stringForKey:@"online_server"];
+        if (onlineServer.length) setenv("PES18_ONLINE_SERVER", onlineServer.UTF8String, 0);
         // Thermal protection is user-controllable in Settings.bundle.
         // When disabled, do not feed a non-nominal thermal status to the renderer.
         if ([d boolForKey:@"thermal_protection"])
@@ -4629,6 +4632,11 @@ static NSString* PESSizeText(unsigned long long n)
                     NSString* donate = [obj[@"donate_qr_url"] isKindOfClass:NSString.class] ? obj[@"donate_qr_url"] : nil;
                     if ([donate hasPrefix:@"https://"]) [ud setObject:donate forKey:@"donate_qr_url"];
                     else [ud removeObjectForKey:@"donate_qr_url"];
+                    // The shared online server ("host" or "host:port", tools/pes18-server),
+                    // used by the online test on the next PLAY.
+                    NSString* online = [obj[@"online_server"] isKindOfClass:NSString.class] ? obj[@"online_server"] : nil;
+                    if (online.length) [ud setObject:online forKey:@"online_server"];
+                    else [ud removeObjectForKey:@"online_server"];
                     const BOOL hideDonate = ![s donateURL];
                     if (s->_donateButton.hidden != hideDonate) { s->_donateButton.hidden = hideDonate; [s.view setNeedsLayout]; }
                 }
