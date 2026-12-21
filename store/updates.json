@@ -1,8 +1,8 @@
 {
-  "latest_build": 98,
+  "latest_build": 101,
   "version": "1.0.0",
-  "notes": "• ปุ่มเปลี่ยนภาษา 🌐 TH/EN มุมขวาบน\n• ลดผู้ชมในสนามได้ (เต็ม / ลดครึ่ง / ปิด)\n• ส่ง log ให้ผู้พัฒนาได้ และถามส่งรายงานเมื่อแอพเด้ง\n• สำรอง / กู้เซฟบนคลาวด์ (ในร้านเซฟ)\n• ตั้งค่ากราฟิกให้อัตโนมัติตามรุ่นเครื่อง และปุ่มระดับคุณภาพใช้ได้จริงแล้ว",
-  "url": "https://gofile.io/d/6SaF2QT8",
+  "notes": "• แก้ภาพเบลอกลางเกม: ความละเอียดไม่ลดเองแล้ว (ยกเว้นเปิดปรับความละเอียดอัตโนมัติ) และ 1080p คมจริง\n• เครื่องที่ยังไม่เพิ่มแรม: แจ้งเตือนวิธีแก้ และใช้ภาพแบบเบาอัตโนมัติเพื่อลดการเด้ง\n• ปุ่มเปลี่ยนภาษา 🌐 TH/EN, ลดผู้ชมในสนาม\n• ส่ง log ให้ผู้พัฒนา, สำรอง/กู้เซฟบนคลาวด์\n• ตั้งค่ากราฟิกอัตโนมัติตามรุ่นเครื่อง",
+  "url": "https://gofile.io/d/nK0I7oIA",
   "stats_url": "https://pes18-stats.nanthawatcharoenpon-nc.workers.dev",
   "contact_url": "https://www.facebook.com/share/1QceqqpiMt/",
   "donate_qr_url": "https://github.com/jamesmith97/pes2018-ios/releases/download/Patch-thai/donate-qr.jpg"
