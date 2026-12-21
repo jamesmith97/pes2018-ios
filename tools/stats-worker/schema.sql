@@ -21,3 +21,6 @@ CREATE TABLE IF NOT EXISTS chat_reactions (message INTEGER, device TEXT, emoji T
 -- Chat files (POST /chat "file", GET /chat/file?id=). chat.file points here.
 -- A database made before files existed also needs: ALTER TABLE chat ADD COLUMN file INTEGER;
 CREATE TABLE IF NOT EXISTS chat_files (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, size INTEGER, data BLOB, at INTEGER);
+-- Crash and log reports from players (POST /crash; read with GET /crash?admin=ADMIN_KEY).
+CREATE TABLE IF NOT EXISTS crash_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, device TEXT, build TEXT, model TEXT, ios TEXT, kind TEXT, note TEXT, log TEXT);
+CREATE INDEX IF NOT EXISTS crash_device ON crash_reports (device, at);

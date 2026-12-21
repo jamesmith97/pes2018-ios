@@ -39,6 +39,7 @@
 #import "license.h"
 #import "chat.h"
 #import "lang.h"
+#import "reports.h"
 #import "donate.h"
 
 #include <filesystem>
@@ -337,6 +338,7 @@ namespace
         LOGI("ios: the run ended with %d", result);
         ios::detail::SetRunning(false);
         g_started.store(false);
+        PESReportsGameRunning(false);
         return nullptr;
     }
 
@@ -3635,8 +3637,20 @@ static NSString* const kStoreBase = @"https://raw.githubusercontent.com/jamesmit
 
 - (void)showBugReport
 {
-    NSURL* url = [NSURL URLWithString:@"https://forms.gle/YtxskdnsfgXaP5dC7"];
-    if (url) [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
+    UIAlertController* sheet = [UIAlertController alertControllerWithTitle:PESTr(@"🐞  แจ้งบัค") message:nil
+                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+    sheet.popoverPresentationController.sourceView = _bugReportButton;
+    sheet.popoverPresentationController.sourceRect = _bugReportButton.bounds;
+    [sheet addAction:[UIAlertAction actionWithTitle:PESTr(@"📤 ส่ง log ให้ผู้พัฒนา") style:UIAlertActionStyleDefault handler:^(UIAlertAction* a) {
+        NSString* server = self->_statsURL.length ? self->_statsURL : [NSUserDefaults.standardUserDefaults stringForKey:@"stats_url"];
+        PESReportsSendLog(self, server);
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:PESTr(@"📝 กรอกแบบฟอร์มแจ้งบัค") style:UIAlertActionStyleDefault handler:^(UIAlertAction* a) {
+        NSURL* url = [NSURL URLWithString:@"https://forms.gle/YtxskdnsfgXaP5dC7"];
+        if (url) [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:PESTr(@"ยกเลิก") style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:sheet animated:YES completion:nil];
 }
 
 - (void)openDiscordCommunity
@@ -4795,6 +4809,10 @@ static NSString* PESSizeText(unsigned long long n)
     if (@available(iOS 15.0, *)) _tick.preferredFrameRateRange = CAFrameRateRangeMake(60, 60, 60);
     [_tick addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     [self startLauncherMusic];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, int64_t(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (!self.presentedViewController && !g_started.load())
+            PESReportsOfferCrash(self, [NSUserDefaults.standardUserDefaults stringForKey:@"stats_url"]);
+    });
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(launcherMusicSettingChanged)
                                                name:NSUserDefaultsDidChangeNotification object:nil];
     [self startWhenFilesAreThere];
@@ -5532,6 +5550,7 @@ static NSString* PESSizeText(unsigned long long n)
                 g_started.store(false);
                 _status.text = ios::l10n::Tr(ios::l10n::msg::kThreadFail);
             }
+            else PESReportsGameRunning(true);
         }
         return;
     }
@@ -5814,6 +5833,8 @@ static NSString* PESSizeText(unsigned long long n)
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
     [application setMinimumBackgroundFetchInterval:UIApplicationBackgroundFetchIntervalMinimum];
 #pragma clang diagnostic pop
+    // A game that died in front of the player last time: keep its log before this run overwrites it.
+    PESReportsAtLaunch([NSString stringWithUTF8String:g_logsFolder.c_str()]);
     android::OpenLogFile((g_logsFolder + "/pes18.log").c_str());
     android::CaptureStandardStreams();
     LOGI("ios: documents %s", paths.external.c_str());
@@ -5997,6 +6018,7 @@ handleEventsForBackgroundURLSession:(NSString *)identifier
 
 - (void)applicationDidEnterBackground:(UIApplication*)application
 {
+    PESReportsGameRunning(false);   // iOS may end a backgrounded app: that's no crash
     ios::detail::SetPaused(true);
     android::audio::SetMuted(true);
     for (int i = 0; i < 40 && !gpu::Quiet(); i++) usleep(5000);
@@ -6004,6 +6026,7 @@ handleEventsForBackgroundURLSession:(NSString *)identifier
 
 - (void)applicationDidBecomeActive:(UIApplication*)application
 {
+    if (android::Started()) PESReportsGameRunning(true);
     ios::detail::SetPaused(false);
     android::audio::SetMuted(false);
     android::perf::RestoreMemory();

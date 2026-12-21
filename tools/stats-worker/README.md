@@ -54,3 +54,10 @@ Run the `chat` / `chat_bans` lines of `schema.sql` in the D1 Console and deploy
 - Replies (build 94): long-press > ตอบกลับ. Run once: `ALTER TABLE chat ADD COLUMN reply_to INTEGER;` The worker reads this column, so run it before deploying the new worker.js.
 - Online count: the app posts `/ping` every minute while open; the chat title shows how many installs pinged in the last 2 minutes. Needs `CREATE TABLE IF NOT EXISTS presence (id TEXT PRIMARY KEY, at INTEGER);`
 - Delete the photos of hidden messages (frees space): `DELETE FROM chat_images WHERE id IN (SELECT image FROM chat WHERE hidden = 1 AND image IS NOT NULL);`
+
+
+## Crash and log reports (POST /crash, build 97)
+After a game dies in front of the player (crash, kill, or a force-quit after a hang), the next launch asks to send the log; the 🐞 button can also send the current log with a note. Each report keeps the last 400 KB of the log.
+- Run once in the D1 Console: `CREATE TABLE IF NOT EXISTS crash_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, device TEXT, build TEXT, model TEXT, ios TEXT, kind TEXT, note TEXT, log TEXT);` and `CREATE INDEX IF NOT EXISTS crash_device ON crash_reports (device, at);`
+- List reports in a browser: `https://<worker>/crash?admin=<ADMIN_KEY>`; download one: `https://<worker>/crash/log?id=<n>&admin=<ADMIN_KEY>`.
+- Clean up old ones: `DELETE FROM crash_reports WHERE at < (strftime('%s','now') - 30*86400) * 1000;`

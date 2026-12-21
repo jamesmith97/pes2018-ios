@@ -32,7 +32,13 @@ const DEFAULT_MAX_DEVICES = 2;
 //        hide = delete one message; ban = block its sender's device and delete all their messages;
 //        clear = delete every message. GET /chat returns hidden: [ids] (from &from=) so phones
 //        that already show a deleted message drop it.
+//   POST /crash {"device":..,"build":..,"model":..,"ios":..,"kind":"crash"|"manual","note"?:..,"log":..}
+//        a player's log (the app sends the last 400 KB), at most one every 2 minutes per device.
+//   GET  /crash?admin=<ADMIN_KEY>            -> the last 100 reports (no logs)
+//   GET  /crash/log?id=<n>&admin=<ADMIN_KEY> -> one report's log as a text download
 const ONLINE_WINDOW = 120000;
+const MAX_LOG = 512 * 1024;
+const CRASH_EVERY = 120000;
 const MAX_IMAGE = 300 * 1024;
 const IMAGE_EVERY = 30000;
 const MAX_FILE = 1024 * 1024;
@@ -182,6 +188,36 @@ async function admin(db, env, body) {
   return json({ ok: false, reason: "bad" }, 400);
 }
 
+async function postCrash(db, body) {
+  const device = typeof body.device === "string" ? body.device.toLowerCase() : "";
+  const str = (v, n) => (typeof v === "string" ? v.slice(0, n) : "");
+  const log = str(body.log, MAX_LOG);
+  if (!ID.test(device) || !log) return json({ ok: false, reason: "bad" }, 400);
+  const now = Date.now();
+  const last = await db.prepare("SELECT MAX(at) AS t FROM crash_reports WHERE device = ?").bind(device).first();
+  if (last && last.t && now - last.t < CRASH_EVERY) return json({ ok: false, reason: "slow" });
+  const r = await db.prepare(
+    "INSERT INTO crash_reports (at, device, build, model, ios, kind, note, log) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    .bind(now, device, str(body.build, 16), str(body.model, 40), str(body.ios, 16),
+      body.kind === "manual" ? "manual" : "crash", str(body.note, 500), log).run();
+  return json({ ok: true, id: r.meta.last_row_id });
+}
+
+async function readCrashes(db, env, url) {
+  if (!isAdmin(env, { admin: url.searchParams.get("admin") || "" })) return json({ ok: false, reason: "denied" }, 403);
+  if (url.pathname === "/crash/log") {
+    const id = parseInt(url.searchParams.get("id") || "0", 10) || 0;
+    const row = await db.prepare("SELECT log, at, build, model FROM crash_reports WHERE id = ?").bind(id).first();
+    if (!row) return json({ ok: false }, 404);
+    return new Response(row.log, { headers: {
+      "content-type": "text/plain; charset=utf-8", "cache-control": "no-store",
+      "content-disposition": `attachment; filename="pes18-report-${id}-build${row.build}.log"` } });
+  }
+  const rows = await db.prepare(
+    "SELECT id, at, build, model, ios, kind, note, length(log) AS size FROM crash_reports ORDER BY id DESC LIMIT 100").all();
+  return json({ reports: rows.results });
+}
+
 async function postChat(db, body, env) {
   const device = typeof body.device === "string" ? body.device.toLowerCase() : "";
   const name = typeof body.name === "string" ? body.name.trim().slice(0, 20) : "";
@@ -275,6 +311,10 @@ export default {
       if (request.method === "GET" && pathname === "/chat") return await readChat(env.DB, new URL(request.url));
       if (request.method === "POST" && pathname === "/chat")
         return await postChat(env.DB, await request.json().catch(() => ({})), env);
+      if (request.method === "POST" && pathname === "/crash")
+        return await postCrash(env.DB, await request.json().catch(() => ({})));
+      if (request.method === "GET" && (pathname === "/crash" || pathname === "/crash/log"))
+        return await readCrashes(env.DB, env, new URL(request.url));
       if (request.method === "POST" && pathname === "/chat/admin")
         return await admin(env.DB, env, await request.json().catch(() => ({})));
       if (request.method === "POST" && pathname === "/ping")

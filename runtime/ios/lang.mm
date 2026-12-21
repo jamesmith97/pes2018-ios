@@ -485,6 +485,20 @@ NSString* PESTr(NSString* thai)
         @"ปิดแอพแล้วเปิดใหม่เพื่อเปลี่ยนภาษาทุกหน้า": @"Close and reopen the app to switch every screen",
         @"ปิดแอพตอนนี้": @"Close the app now",
         @"บางหน้าจะเปลี่ยนภาษาหลังเปิดแอพใหม่": @"Some screens switch language after you reopen the app",
+        @"ไม่พบไฟล์ log": @"No log file found",
+        @"ส่งรายงานแล้ว ขอบคุณครับ 🙏": @"Report sent, thank you 🙏",
+        @"เพิ่งส่งไปเมื่อกี้ รอ 2 นาทีแล้วส่งใหม่ได้": @"You just sent one; wait 2 minutes to send again",
+        @"ส่งไม่สำเร็จ ตรวจสอบอินเทอร์เน็ตแล้วลองใหม่": @"Could not send, check your internet and try again",
+        @"เลขรายงาน %@ · แจ้งเลขนี้กับผู้พัฒนาได้": @"Report number %@ · you can give this number to the developer",
+        @"ครั้งก่อนเกมปิดตัวไปกลางคัน": @"The game closed unexpectedly last time",
+        @"ส่ง log ให้ผู้พัฒนาช่วยหาสาเหตุไหมครับ? (ส่งแค่ log ของเกม ไม่มีข้อมูลส่วนตัว)": @"Send the log so the developer can find the cause? (only the game's log, no personal data)",
+        @"ส่งรายงาน": @"Send report",
+        @"ไม่ส่ง": @"Don't send",
+        @"ส่ง log ให้ผู้พัฒนา": @"Send the log to the developer",
+        @"เล่าสั้นๆ ว่าเกิดอะไรขึ้น (ไม่ใส่ก็ได้)": @"Briefly, what happened? (optional)",
+        @"เช่น ค้างตอนเข้าแมตช์": @"e.g. froze when entering a match",
+        @"📤 ส่ง log ให้ผู้พัฒนา": @"📤 Send the log to the developer",
+        @"📝 กรอกแบบฟอร์มแจ้งบัค": @"📝 Fill in the bug report form",
     };
     NSString* found = english[thai];
     return found ?: thai;
