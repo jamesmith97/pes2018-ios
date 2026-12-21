@@ -563,12 +563,10 @@ namespace
             // rest of the way to the screen. Between Sharp and HD for heat.
             setenv("PES17_SCENE_SCALE", "1.5", 0);
             setenv("PES17_UPSCALER", "fsr", 0);
-            // 1080p is GPU-bound: without a cushion the frame time spikes into
-            // stutter, and the 1920x1080 passes plus the full texture set ran a
-            // 6 GB A16 out of GPU memory and lost the device (crash). The load
-            // scaler lets the scene drop below 1.5x when a frame runs long, so
-            // it stays smooth and never pins at the ceiling under pressure.
-            setenv("PES17_LOAD_SCALE", "1", 0);
+            // The load scaler used to be forced on here. The owner's rule: a
+            // resolution the player picks stays put unless they turn on dynamic
+            // resolution themselves (players saw 1080p sink to 640x360). The
+            // memory side is covered by the compressed textures forced below.
         }
         else
             setenv("PES17_SCENE_SCALE", "1", 0);
@@ -621,9 +619,10 @@ namespace
             setenv("PES17_TEXTURE_BUDGET_MB", buf, 1);
             setenv("PES17_ARENA_MB", "128", 1);
             setenv("PES17_NO_SHADOW", "1", 1);
-            setenv("PES17_LOAD_SCALE", "1", 1);
+            // No forced dynamic resolution: the resolution only moves when the
+            // player turns that setting on (owner's rule, 2026-12-22).
             LOGI("ios: low-RAM profile (%u MB allowed): textures %u MB, arena 128 MB,"
-                 " no vertex shadow, dynamic scene scale on", allowedMB, tightTexMB);
+                 " no vertex shadow", allowedMB, tightTexMB);
         }
         // 1080p decoded to RGBA8 is four times the texture memory of ASTC, and
         // that is what tipped a 6 GB A16 into repeated iOS memory warnings: the
