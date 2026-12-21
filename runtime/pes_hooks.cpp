@@ -311,19 +311,72 @@ GUEST_HOOK(82DE5008)
     GUEST_ORIG(82DE5008)(ctx, base);
 }
 
-// sub_82F3B180: find the index-th server of a type (r4 name, r5 index) in the
-// SVRLIST answer; returns its address string or 0.
+// The connection manager's server table (list at +0x128, 0x40-byte entries:
+// svrtype string, svraddr string at +0x1C, port at +0x38) only ever holds the
+// GATE entry from the title's config; the ACCOUNT and MENU servers of our
+// SVRLIST answer never reach it, so TaskConnectAccount found no server
+// (OnlineLoginTaskConnectAccount.cpp:174). The address there is not what the
+// socket uses (that comes from the title-server list, all our stand-in), so in
+// probe mode answer any other server type with the GATE entry.
+// sub_82F3B0F8: count servers of a type (r4 name). sub_82F3B180: address string
+// of the index-th (r5) one, or 0. sub_82F3B230: its port.
+namespace
+{
+    constexpr uint32_t kGuestGateName = 0x8219A3C4; // "GATE" in the image
+
+    bool ProbeServerFallback(PPCContext& ctx, uint32_t& name, uint32_t& index)
+    {
+        if (!kernel::OnlineProbe() || ctx.r3.u32 != 0) return false;
+        if (std::strcmp(GuestPtr<const char>(name), "GATE") == 0) return false;
+        name = kGuestGateName;
+        index = 0;
+        return true;
+    }
+}
+
+GUEST_HOOK(82F3B0F8)
+{
+    const uint32_t list = ctx.r3.u32;
+    uint32_t name = ctx.r4.u32, index = 0;
+    GUEST_ORIG(82F3B0F8)(ctx, base);
+    if (ProbeServerFallback(ctx, name, index))
+    {
+        ctx.r3.u64 = list; ctx.r4.u64 = name;
+        GUEST_ORIG(82F3B0F8)(ctx, base);
+    }
+}
+
 GUEST_HOOK(82F3B180)
 {
-    const std::string type = kernel::OnlineProbe() ? std::string(GuestPtr<const char>(ctx.r4.u32)) : std::string();
-    const uint32_t index = ctx.r5.u32;
+    const uint32_t list = ctx.r3.u32;
+    uint32_t name = ctx.r4.u32, index = ctx.r5.u32;
+    const std::string type = kernel::OnlineProbe() ? std::string(GuestPtr<const char>(name)) : std::string();
     GUEST_ORIG(82F3B180)(ctx, base);
+    bool stood_in = false;
+    if (ProbeServerFallback(ctx, name, index))
+    {
+        ctx.r3.u64 = list; ctx.r4.u64 = name; ctx.r5.u64 = index;
+        GUEST_ORIG(82F3B180)(ctx, base);
+        stood_in = true;
+    }
     if (kernel::OnlineProbe())
     {
         char line[160];
-        std::snprintf(line, sizeof line, "login: server %s #%u -> %s", type.c_str(), index,
-                      ctx.r3.u32 ? GuestPtr<const char>(ctx.r3.u32) : "(none)");
+        std::snprintf(line, sizeof line, "login: server %s -> %s%s", type.c_str(),
+                      ctx.r3.u32 ? GuestPtr<const char>(ctx.r3.u32) : "(none)", stood_in ? " (GATE's entry)" : "");
         kernel::ProbeLog(line);
+    }
+}
+
+GUEST_HOOK(82F3B230)
+{
+    const uint32_t list = ctx.r3.u32;
+    uint32_t name = ctx.r4.u32, index = ctx.r5.u32;
+    GUEST_ORIG(82F3B230)(ctx, base);
+    if (ProbeServerFallback(ctx, name, index))
+    {
+        ctx.r3.u64 = list; ctx.r4.u64 = name; ctx.r5.u64 = index;
+        GUEST_ORIG(82F3B230)(ctx, base);
     }
 }
 
