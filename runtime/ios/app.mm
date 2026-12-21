@@ -48,6 +48,9 @@
 #include <mach/task_info.h>
 #include <mach/vm_statistics.h>
 #include <sys/stat.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <netdb.h>
 
 #include <algorithm>
 #include <atomic>
@@ -60,6 +63,7 @@
 #include <thread>
 
 namespace android::detail { std::string LogTail(); }
+namespace pes { std::string CurrentProcedure(); }
 
 // ---- what jni.cpp holds on Android ------------------------------------------
 namespace
@@ -1412,6 +1416,171 @@ static void PESStyleClose(UIButton* b)
 @end
 
 // ---- the screen -----------------------------------------------------------------
+// ---- online ranking --------------------------------------------------------------
+// The shared online server (updates.json online_server, "host" or "host:port") answers
+// plain HTTP on its game port: GET /ranking gives the players by division, season points
+// and wins. A bare socket rather than NSURLSession: the server has no TLS, and App
+// Transport Security refuses plain http for URL loading.
+static NSDictionary* PESFetchRanking(NSString* server)
+{
+    std::string host = server.UTF8String, port = "27000";
+    const size_t colon = host.rfind(':');
+    if (colon != std::string::npos && host.find(':') == colon) { port = host.substr(colon + 1); host.resize(colon); }
+    addrinfo hints{}, *found = nullptr;
+    hints.ai_socktype = SOCK_STREAM;
+    if (getaddrinfo(host.c_str(), port.c_str(), &hints, &found) != 0 || !found) return nil;
+    int fd = -1;
+    for (addrinfo* a = found; a && fd < 0; a = a->ai_next)
+    {
+        fd = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
+        if (fd < 0) continue;
+        timeval timeout{ 6, 0 };
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout);
+        int on = 1;
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
+        if (connect(fd, a->ai_addr, a->ai_addrlen) != 0) { close(fd); fd = -1; }
+    }
+    freeaddrinfo(found);
+    if (fd < 0) return nil;
+    const std::string request = "GET /ranking HTTP/1.0\r\nHost: " + host + "\r\n\r\n";
+    send(fd, request.data(), request.size(), 0);
+    std::string reply;
+    char buffer[8192];
+    for (ssize_t n; (n = recv(fd, buffer, sizeof buffer, 0)) > 0 && reply.size() < (4u << 20);)
+        reply.append(buffer, size_t(n));
+    close(fd);
+    const size_t body = reply.find("\r\n\r\n");
+    if (reply.rfind("HTTP/1.0 200", 0) != 0 || body == std::string::npos) return nil;
+    NSData* json = [NSData dataWithBytes:reply.data() + body + 4 length:reply.size() - body - 4];
+    id parsed = [NSJSONSerialization JSONObjectWithData:json options:0 error:nil];
+    return [parsed isKindOfClass:NSDictionary.class] ? parsed : nil;
+}
+
+@interface PESRankingViewController : UIViewController
+@end
+
+@implementation PESRankingViewController
+{
+    UIStackView* _rows;
+    UILabel* _note;
+}
+
+- (void)viewDidLoad
+{
+    [super viewDidLoad];
+    self.view.backgroundColor = [UIColor colorWithRed:0.04 green:0.06 blue:0.05 alpha:0.97];
+    self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    UILabel* title = [UILabel new];
+    title.text = @"🏆 อันดับออนไลน์";
+    title.font = [UIFont systemFontOfSize:22 weight:UIFontWeightHeavy];
+    title.textColor = UIColor.whiteColor;
+    UIButton* close = [UIButton buttonWithType:UIButtonTypeSystem];
+    [close setTitle:@"ปิด" forState:UIControlStateNormal];
+    close.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightBold];
+    [close addTarget:self action:@selector(done) forControlEvents:UIControlEventTouchUpInside];
+    UIButton* reload = [UIButton buttonWithType:UIButtonTypeSystem];
+    [reload setTitle:@"รีเฟรช" forState:UIControlStateNormal];
+    reload.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightBold];
+    [reload addTarget:self action:@selector(load) forControlEvents:UIControlEventTouchUpInside];
+    UIStackView* top = [[UIStackView alloc] initWithArrangedSubviews:@[ title, [UIView new], reload, close ]];
+    top.spacing = 18;
+    _note = [UILabel new];
+    _note.textColor = [UIColor colorWithWhite:1 alpha:0.6];
+    _note.font = [UIFont systemFontOfSize:13];
+    _note.numberOfLines = 0;
+    _rows = [UIStackView new];
+    _rows.axis = UILayoutConstraintAxisVertical;
+    _rows.spacing = 4;
+    UIScrollView* scroll = [UIScrollView new];
+    [scroll addSubview:_rows];
+    UIStackView* page = [[UIStackView alloc] initWithArrangedSubviews:@[ top, _note, scroll ]];
+    page.axis = UILayoutConstraintAxisVertical;
+    page.spacing = 10;
+    page.translatesAutoresizingMaskIntoConstraints = NO;
+    _rows.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:page];
+    UILayoutGuide* safe = self.view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [page.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:20],
+        [page.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-20],
+        [page.topAnchor constraintEqualToAnchor:safe.topAnchor constant:14],
+        [page.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-10],
+        [_rows.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor],
+        [_rows.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor],
+        [_rows.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor],
+        [_rows.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor],
+        [_rows.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor],
+    ]];
+    [self load];
+}
+
+- (void)done { [self dismissViewControllerAnimated:YES completion:nil]; }
+
+- (UILabel*)cell:(NSString*)text width:(CGFloat)width bold:(BOOL)bold colour:(UIColor*)colour
+{
+    UILabel* label = [UILabel new];
+    label.text = text;
+    label.textColor = colour;
+    label.font = bold ? [UIFont systemFontOfSize:15 weight:UIFontWeightBold] : [UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightRegular];
+    label.lineBreakMode = NSLineBreakByTruncatingTail;
+    if (width > 0) [label.widthAnchor constraintEqualToConstant:width].active = YES;
+    return label;
+}
+
+- (void)addRow:(NSArray<NSString*>*)cells header:(BOOL)header highlight:(UIColor*)highlight
+{
+    const CGFloat widths[] = { 44, 0, 74, 62, 120, 72 };
+    NSMutableArray* views = [NSMutableArray array];
+    UIColor* colour = header ? [UIColor colorWithWhite:1 alpha:0.55] : UIColor.whiteColor;
+    for (NSUInteger i = 0; i < cells.count && i < 6; i++)
+        [views addObject:[self cell:cells[i] width:widths[i] bold:(header || i == 1) colour:(i == 0 && highlight) ? highlight : colour]];
+    UIStackView* row = [[UIStackView alloc] initWithArrangedSubviews:views];
+    row.spacing = 10;
+    row.layoutMargins = UIEdgeInsetsMake(6, 10, 6, 10);
+    row.layoutMarginsRelativeArrangement = YES;
+    row.backgroundColor = header ? UIColor.clearColor : [UIColor colorWithWhite:1 alpha:0.06];
+    row.layer.cornerRadius = 8;
+    [_rows addArrangedSubview:row];
+}
+
+- (void)load
+{
+    for (UIView* v in _rows.arrangedSubviews) [v removeFromSuperview];
+    _note.text = @"กำลังโหลด…";
+    NSString* server = [NSUserDefaults.standardUserDefaults stringForKey:@"online_server"];
+    if (!server.length) { _note.text = @"ยังไม่มีเซิร์ฟเวอร์ออนไลน์"; return; }
+    __weak PESRankingViewController* weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSDictionary* result = PESFetchRanking(server);
+        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf show:result]; });
+    });
+}
+
+- (void)show:(NSDictionary*)result
+{
+    NSArray* players = [result[@"players"] isKindOfClass:NSArray.class] ? result[@"players"] : nil;
+    if (!players) { _note.text = @"ต่อเซิร์ฟเวอร์ไม่ได้ ลองใหม่อีกครั้ง"; return; }
+    _note.text = [NSString stringWithFormat:@"ออนไลน์ตอนนี้ %@ คน · ดิวิชั่น 1 สูงสุด · ฤดูกาลละ %@ แมตช์ · ชนะ 3 เสมอ 1 แต้ม",
+                  result[@"online"] ?: @0, result[@"season_matches"] ?: @10];
+    [self addRow:@[ @"อันดับ", @"ชื่อ", @"ดิวิชั่น", @"แต้ม", @"ชนะ-เสมอ-แพ้", @"ได้-เสีย" ] header:YES highlight:nil];
+    if (players.count == 0) { _note.text = [_note.text stringByAppendingString:@"\nยังไม่มีใครลงแข่ง"]; return; }
+    for (NSDictionary* p in players)
+    {
+        if (![p isKindOfClass:NSDictionary.class]) continue;
+        const long rank = [p[@"rank"] longValue];
+        UIColor* medal = rank == 1 ? [UIColor colorWithRed:1 green:0.82 blue:0.2 alpha:1]
+                       : rank == 2 ? [UIColor colorWithWhite:0.82 alpha:1]
+                       : rank == 3 ? [UIColor colorWithRed:0.85 green:0.55 blue:0.3 alpha:1] : nil;
+        [self addRow:@[ [NSString stringWithFormat:@"%ld", rank], [NSString stringWithFormat:@"%@", p[@"name"] ?: @"-"],
+                        [NSString stringWithFormat:@"%@", p[@"division"] ?: @"-"], [NSString stringWithFormat:@"%@", p[@"points"] ?: @0],
+                        [NSString stringWithFormat:@"%@-%@-%@", p[@"win"] ?: @0, p[@"draw"] ?: @0, p[@"lose"] ?: @0],
+                        [NSString stringWithFormat:@"%@-%@", p[@"goals"] ?: @0, p[@"conceded"] ?: @0] ]
+                header:NO highlight:medal];
+    }
+}
+@end
+
 @interface PESViewController : UIViewController <UIDocumentPickerDelegate, UITextFieldDelegate>
 - (void)showLauncherSettingsCategory:(NSString*)category;
 - (void)showLauncherSettingChoice:(NSDictionary*)item category:(NSString*)category;
@@ -1432,6 +1601,13 @@ static void PESStyleClose(UIButton* b)
     UILabel* _status;
     PESThermalHUD* _thermalHUD;
     double _fpsShown;
+    // End-of-match summary: frame rate and heat over the match (Match/* procedures).
+    bool _matchOn;
+    double _matchStart, _matchFpsSum, _matchFpsMin;
+    int _matchFpsCount, _matchLowCount;
+    NSProcessInfoThermalState _matchHottest;
+    float _matchBatteryStart;
+    UILabel* _matchSummary;
     CADisplayLink* _tick;
     NSTimer* _waitForFiles;
     bool _statusGone;
@@ -1445,6 +1621,7 @@ static void PESStyleClose(UIButton* b)
     UIButton* _settingsButton;
     UIButton* _aboutButton;
     UIButton* _heartButton;    // ❤️ for the maker, counted by the stats worker
+    UIButton* _rankButton;     // 🏆 beside the chat: the online ranking (shown when updates.json names a server)
     UIButton* _chatButton;     // floating 💬: the players' chat room (chat.mm); the player can drag it
     bool _chatDragging;
     UILabel* _chatBadge;       // red count of unread chat messages on the 💬
@@ -1497,6 +1674,106 @@ static void PESStyleClose(UIButton* b)
     UIButton* _patchStoreButton;  // "download patch" button on the launcher
     NSArray<NSDictionary*>* _storePatches;  // store/patches.json, fetched when the store opens
     NSArray<NSDictionary*>* _storeSaves;    // store/saves.json
+}
+
+// The match is the title's Match/* procedures (MatchSetup, MatchIdle, replays, pause).
+// Twice a second while one runs, the frame rate and the phone's heat are noted; when the
+// title moves on, a summary shows over the game for a few seconds and goes to the log.
+- (void)trackMatchSummary
+{
+    const double now = CACurrentMediaTime();
+    static double lastSample = 0;
+    if (now - lastSample < 0.5) return;
+    lastSample = now;
+    const std::string procedure = pes::CurrentProcedure();
+    const bool inMatch = procedure.rfind("Match/", 0) == 0;
+    const NSProcessInfoThermalState thermal = NSProcessInfo.processInfo.thermalState;
+    if (inMatch && !_matchOn)
+    {
+        _matchOn = true;
+        _matchStart = now;
+        _matchFpsSum = 0;
+        _matchFpsMin = 1e9;
+        _matchFpsCount = _matchLowCount = 0;
+        _matchHottest = thermal;
+        _matchBatteryStart = UIDevice.currentDevice.batteryLevel;
+        return;
+    }
+    if (inMatch)
+    {
+        // Setup and the first seconds load the stadium; only gameplay counts.
+        if (procedure == "Match/MatchSetup" || now - _matchStart < 5.0) return;
+        const double fps = android::GetStats().fps;
+        if (std::isfinite(fps) && fps > 0)
+        {
+            _matchFpsSum += fps;
+            _matchFpsCount++;
+            _matchFpsMin = std::min(_matchFpsMin, fps);
+            const double target = frame_rate::Limit() ? double(std::min(frame_rate::Limit(), 60u)) : 60.0;
+            if (fps < target * 0.85) _matchLowCount++;
+        }
+        if (thermal > _matchHottest) _matchHottest = thermal;
+        return;
+    }
+    if (!_matchOn) return;
+    _matchOn = false;
+    if (_matchFpsCount < 20 || now - _matchStart < 60.0) return;   // a short visit, not a match
+
+    const double average = _matchFpsSum / _matchFpsCount;
+    const int minutes = int((now - _matchStart) / 60.0);
+    NSString* heat = @"ปกติ";
+    UIColor* heatColour = UIColor.systemGreenColor;
+    switch (_matchHottest)
+    {
+        case NSProcessInfoThermalStateFair: heat = @"อุ่น"; heatColour = UIColor.systemYellowColor; break;
+        case NSProcessInfoThermalStateSerious: heat = @"ร้อน"; heatColour = UIColor.systemOrangeColor; break;
+        case NSProcessInfoThermalStateCritical: heat = @"ร้อนมาก"; heatColour = UIColor.systemRedColor; break;
+        default: break;
+    }
+    const float batteryNow = UIDevice.currentDevice.batteryLevel;
+    NSString* battery = (_matchBatteryStart >= 0 && batteryNow >= 0 && batteryNow <= _matchBatteryStart)
+        ? [NSString stringWithFormat:@"  ·  แบตลด %d%%", int(std::lround((_matchBatteryStart - batteryNow) * 100))] : @"";
+    const int lowShare = int(std::lround(100.0 * _matchLowCount / _matchFpsCount));
+    NSString* advice = _matchHottest >= NSProcessInfoThermalStateSerious || lowShare > 20
+        ? @"\nเฟรมตกหรือเครื่องร้อน ลองลดความละเอียดหรือปิดเงาคมพิเศษ"
+        : @"\nเครื่องไหวสบาย ตั้งค่าภาพนี้ใช้ต่อได้";
+    NSString* text = [NSString stringWithFormat:
+        @"สรุปแมตช์ (%d นาที)\nเฟรมเฉลี่ย %.0f FPS  ·  ต่ำสุด %.0f  ·  เฟรมตก %d%% ของเวลา\nอุณหภูมิสูงสุด: %@%@%@",
+        minutes, average, _matchFpsMin, lowShare, heat, battery, advice];
+    LOGI("ios: match summary: %d min, average %.1f fps, lowest %.1f, below target %d%%, hottest %d, battery %.0f%% -> %.0f%%",
+         minutes, average, _matchFpsMin, lowShare, int(_matchHottest), _matchBatteryStart * 100.0, batteryNow * 100.0);
+
+    if (!_matchSummary)
+    {
+        _matchSummary = [UILabel new];
+        _matchSummary.numberOfLines = 0;
+        _matchSummary.textAlignment = NSTextAlignmentCenter;
+        _matchSummary.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+        _matchSummary.textColor = UIColor.whiteColor;
+        _matchSummary.backgroundColor = [UIColor colorWithWhite:0 alpha:0.78];
+        _matchSummary.layer.cornerRadius = 14;
+        _matchSummary.layer.masksToBounds = YES;
+        _matchSummary.userInteractionEnabled = NO;
+    }
+    NSMutableAttributedString* styled = [[NSMutableAttributedString alloc] initWithString:text];
+    const NSRange heatRange = [text rangeOfString:[@"อุณหภูมิสูงสุด: " stringByAppendingString:heat]];
+    if (heatRange.location != NSNotFound)
+        [styled addAttribute:NSForegroundColorAttributeName value:heatColour range:heatRange];
+    [styled addAttribute:NSFontAttributeName value:[UIFont systemFontOfSize:17 weight:UIFontWeightBold]
+                   range:NSMakeRange(0, [text rangeOfString:@"\n"].location)];
+    _matchSummary.attributedText = styled;
+    const CGSize area = _game.bounds.size;
+    const CGFloat width = MIN(area.width - 40, 460);
+    const CGSize fit = [_matchSummary sizeThatFits:CGSizeMake(width - 28, CGFLOAT_MAX)];
+    _matchSummary.frame = CGRectMake((area.width - width) / 2, area.height * 0.16, width, fit.height + 26);
+    _matchSummary.alpha = 0;
+    [_game addSubview:_matchSummary];
+    [_game bringSubviewToFront:_matchSummary];
+    UILabel* label = _matchSummary;
+    [UIView animateWithDuration:0.3 animations:^{ label.alpha = 1; } completion:^(BOOL) {
+        [UIView animateWithDuration:0.5 delay:9.0 options:0 animations:^{ label.alpha = 0; }
+                         completion:^(BOOL finished) { if (finished) [label removeFromSuperview]; }];
+    }];
 }
 
 - (void)loadView
@@ -1629,6 +1906,15 @@ static void PESStyleClose(UIButton* b)
     [self styleGlassButton:_heartButton];
     _heartButton.hidden = YES;   // shown once the counter answers
     [_launcher addSubview:_heartButton];
+
+    // The online ranking: a round 🏆 left of the chat button's corner.
+    _rankButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [_rankButton setTitle:@"🏆" forState:UIControlStateNormal];
+    _rankButton.backgroundColor = [UIColor colorWithRed:0.07 green:0.09 blue:0.08 alpha:0.92];
+    _rankButton.layer.borderWidth = 1.5;
+    _rankButton.layer.borderColor = PESLime().CGColor;
+    [_rankButton addTarget:self action:@selector(openRanking) forControlEvents:UIControlEventTouchUpInside];
+    [_launcher addSubview:_rankButton];
 
     // The players' chat: a round 💬 floating in the bottom-right corner.
     _chatButton = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -2092,6 +2378,10 @@ static void PESStyleClose(UIButton* b)
                                                                        [d doubleForKey:@"chat_button_y"] * h) snap:NO];
         }
         _chatButton.layer.cornerRadius = chatD / 2.0;
+        _rankButton.frame = CGRectMake(w - safe.right - chatD * 2.0 - 26.0 * scale, h - safe.bottom - chatD - 10.0 * scale, chatD, chatD);
+        _rankButton.layer.cornerRadius = chatD / 2.0;
+        _rankButton.titleLabel.font = [UIFont systemFontOfSize:22.0 * scale];
+        _rankButton.hidden = [NSUserDefaults.standardUserDefaults stringForKey:@"online_server"].length == 0;
         [self layoutChatBadge];
         _chatButton.titleLabel.font = [UIFont systemFontOfSize:22.0 * scale];
         [_launcher bringSubviewToFront:_chatButton];
@@ -4613,6 +4903,14 @@ static NSString* PESSizeText(unsigned long long n)
     [tap impactOccurred];
 }
 
+- (void)openRanking
+{
+    if (self.presentedViewController) return;
+    PESRankingViewController* page = [PESRankingViewController new];
+    page.modalPresentationStyle = UIModalPresentationFullScreen;
+    [self presentViewController:page animated:YES completion:nil];
+}
+
 - (void)openChat
 {
     if (self.presentedViewController) return;
@@ -5257,6 +5555,7 @@ static NSString* PESSizeText(unsigned long long n)
         [_thermalHUD updateFPS:stats.fps thermalState:NSProcessInfo.processInfo.thermalState];
         [_game bringSubviewToFront:_thermalHUD];
     }
+    if (g_started.load()) [self trackMatchSummary];
     if (_statusGone) return;
     const std::string status = android::Status();
     if (status.rfind("Game frame ready:", 0) == 0)

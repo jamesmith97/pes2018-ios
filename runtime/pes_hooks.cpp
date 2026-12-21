@@ -71,10 +71,29 @@ namespace
     }
 }
 
+// The procedure the title last asked for, for the app's end-of-match summary (app.mm).
+namespace
+{
+    std::mutex g_procedureLock;
+    std::string g_procedure;
+}
+namespace pes
+{
+    std::string CurrentProcedure()
+    {
+        std::lock_guard<std::mutex> lock(g_procedureLock);
+        return g_procedure;
+    }
+}
+
 GUEST_HOOK(82F9CCE8)
 {
     static std::atomic<int> once{ 0 }, logged{ 0 };
     const std::string name = GuestString16(ctx.r5.u32);
+    {
+        std::lock_guard<std::mutex> lock(g_procedureLock);
+        g_procedure = name;
+    }
     if (logged++ < 400)
         LOGW("procedure: %s (from %08X on '%s')", name.c_str(), uint32_t(ctx.lr), crash::CurrentThreadName());
     if (name == "Intro/ProcInstall" && once++ == 0)
