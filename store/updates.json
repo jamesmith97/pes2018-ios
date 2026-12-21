@@ -1,8 +1,8 @@
 {
-  "latest_build": 101,
+  "latest_build": 103,
   "version": "1.0.0",
-  "notes": "• แก้ภาพเบลอกลางเกม: ความละเอียดไม่ลดเองแล้ว (ยกเว้นเปิดปรับความละเอียดอัตโนมัติ) และ 1080p คมจริง\n• เครื่องที่ยังไม่เพิ่มแรม: แจ้งเตือนวิธีแก้ และใช้ภาพแบบเบาอัตโนมัติเพื่อลดการเด้ง\n• ปุ่มเปลี่ยนภาษา 🌐 TH/EN, ลดผู้ชมในสนาม\n• ส่ง log ให้ผู้พัฒนา, สำรอง/กู้เซฟบนคลาวด์\n• ตั้งค่ากราฟิกอัตโนมัติตามรุ่นเครื่อง",
-  "url": "https://gofile.io/d/nK0I7oIA",
+  "notes": "• เช็กแรมก่อนเล่น: เกมต้องใช้แรมประมาณ 3 GB ขั้นต่ำเครื่องแรม 4 GB ที่เพิ่มแรมแล้ว แนะนำ 6 GB ขึ้นไป\n• แก้กู้เซฟจากคลาวด์ไม่ได้ (ควรสำรองใหม่อีกครั้งหลังอัปเดต)\n• แก้กราฟิกระดับ \"ต่ำ\" ที่ยังลดความละเอียดเอง\n• หน้าต่างประกาศตอนเปิดแอพ",
+  "url": "https://gofile.io/d/bDgimWCY",
   "stats_url": "https://pes18-stats.nanthawatcharoenpon-nc.workers.dev",
   "contact_url": "https://www.facebook.com/share/1QceqqpiMt/",
   "donate_qr_url": "https://github.com/jamesmith97/pes2018-ios/releases/download/Patch-thai/donate-qr.jpg",
