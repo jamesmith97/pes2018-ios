@@ -8,6 +8,7 @@ namespace
 {
     NSString* g_logs = nil;
     const NSUInteger kTail = 400 * 1024;
+    const NSUInteger kHead = 8 * 1024;
 
     NSString* Model()
     {
@@ -21,9 +22,29 @@ namespace
     {
         NSData* data = [NSData dataWithContentsOfFile:path options:NSDataReadingMappedIfSafe error:nil];
         if (!data.length) return nil;
-        if (data.length > kTail) data = [data subdataWithRange:NSMakeRange(data.length - kTail, kTail)];
+        if (data.length > kTail) {
+            // Cut at line ends, and keep the start of the last run too: the settings and the
+            // memory the app was given are only written there.
+            NSData* newline = [NSData dataWithBytes:"\n" length:1];
+            NSUInteger from = data.length - kTail;
+            NSRange nl = [data rangeOfData:newline options:0 range:NSMakeRange(from, kTail)];
+            if (nl.location != NSNotFound) from = nl.location + 1;
+            NSMutableData* cut = [NSMutableData data];
+            NSData* mark = [@"===== new run" dataUsingEncoding:NSUTF8StringEncoding];
+            NSRange run = [data rangeOfData:mark options:NSDataSearchBackwards range:NSMakeRange(0, data.length)];
+            if (run.location != NSNotFound && run.location < from) {
+                NSRange head = NSMakeRange(run.location, MIN(kHead, from - run.location));
+                NSRange end = [data rangeOfData:newline options:NSDataSearchBackwards range:head];
+                if (end.location != NSNotFound) {
+                    [cut appendData:[data subdataWithRange:NSMakeRange(head.location, end.location + 1 - head.location)]];
+                    [cut appendData:[@"...\n" dataUsingEncoding:NSUTF8StringEncoding]];
+                }
+            }
+            [cut appendData:[data subdataWithRange:NSMakeRange(from, data.length - from)]];
+            data = cut;
+        }
         NSString* text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-        if (!text) text = [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding];   // cut mid-character
+        if (!text) text = [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding];
         return text;
     }
 

@@ -52,7 +52,9 @@ namespace
         [out appendBytes:&count length:4];
         NSDirectoryEnumerator* walk = [NSFileManager.defaultManager enumeratorAtPath:folder];
         for (NSString* rel in walk) {
-            if ([rel.lastPathComponent hasPrefix:@"."] || [rel containsString:@".bak"]) continue;
+            // .xcontent is the package's own record (kernel/content.cpp): the save is listed by it.
+            NSString* leaf = rel.lastPathComponent;
+            if (([leaf hasPrefix:@"."] && ![leaf isEqualToString:@".xcontent"]) || [rel containsString:@".bak"]) continue;
             NSString* full = [folder stringByAppendingPathComponent:rel];
             BOOL dir = NO;
             if (![NSFileManager.defaultManager fileExistsAtPath:full isDirectory:&dir] || dir) continue;

@@ -430,7 +430,7 @@ namespace
     {
         NSDictionary* values = @{
             @"low": @{ @"resolution": @"performance", @"aa_level": @"off", @"fxaa": @NO, @"shadow_quality": @"normal",
-                       @"texture_detail": @"normal", @"crowd": @"reduced", @"dynamic_res": @YES, @"aniso": @"4",
+                       @"texture_detail": @"normal", @"crowd": @"reduced", @"dynamic_res": @NO, @"aniso": @"4",
                        @"framerate": @"30" },
             @"medium": @{ @"resolution": @"native", @"aa_level": @"on", @"fxaa": @NO, @"shadow_quality": @"normal",
                           @"texture_detail": @"normal", @"crowd": @YES, @"dynamic_res": @NO, @"aniso": @"8",
@@ -504,6 +504,13 @@ namespace
                                @"ring_always": @YES, @"stick_fixed": @NO, @"my_team": @"home", @"button_type": @"type1" }];
 
         AutoQualityPreset();
+        // Builds 98-101 turned dynamic resolution on with the low preset. Nobody asked
+        // for it there (touching the setting by hand makes the preset "custom").
+        if (![d boolForKey:@"low_preset_fixed_res_v1"])
+        {
+            if ([[d stringForKey:@"quality_preset"] isEqualToString:@"low"]) [d setBool:NO forKey:@"dynamic_res"];
+            [d setBool:YES forKey:@"low_preset_fixed_res_v1"];
+        }
         // Individual Settings.bundle controls are authoritative. Do not apply a
         // hidden quality_preset here: Root.plist exposes per-setting controls,
         // and rewriting them at every launch silently discards the player's choices.
@@ -523,7 +530,7 @@ namespace
         if (lockedMemory)
         {
             if (![resolution isEqualToString:@"native"] && ![resolution isEqualToString:@"performance"])
-                resolution = @"performance";
+                resolution = @"native";   // 720p: a higher choice must not end up below "native"
             setenv("PES17_NO_MSAA", "1", 1);
             setenv("PES17_SHADOW_SCALE", "1", 1);
             setenv("PES17_LOD_BIAS", "0", 1);

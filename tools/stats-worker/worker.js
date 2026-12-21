@@ -272,7 +272,8 @@ async function readSave(db, url) {
   const row = await db.prepare("SELECT data FROM cloud_saves WHERE code = ? AND upload = ? AND part = ?")
     .bind(code, meta.upload, part).first();
   if (!row) return json({ ok: false, reason: "none" }, 404);
-  return new Response(row.data, { headers: { "content-type": "application/octet-stream", "cache-control": "no-store" } });
+  // D1 hands a BLOB back as an array of numbers, which Response would write out as text.
+  return new Response(new Uint8Array(row.data), { headers: { "content-type": "application/octet-stream", "cache-control": "no-store" } });
 }
 
 async function postChat(db, body, env) {
