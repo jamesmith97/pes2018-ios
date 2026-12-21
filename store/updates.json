@@ -5,5 +5,12 @@
   "url": "https://gofile.io/d/nK0I7oIA",
   "stats_url": "https://pes18-stats.nanthawatcharoenpon-nc.workers.dev",
   "contact_url": "https://www.facebook.com/share/1QceqqpiMt/",
-  "donate_qr_url": "https://github.com/jamesmith97/pes2018-ios/releases/download/Patch-thai/donate-qr.jpg"
+  "donate_qr_url": "https://github.com/jamesmith97/pes2018-ios/releases/download/Patch-thai/donate-qr.jpg",
+  "announcement": {
+    "id": "ram-2026-12-22",
+    "title": "📢 เช็กแรมก่อนเล่น",
+    "text": "{ram}\n\nเกมนี้ต้องใช้แรมประมาณ 3 GB ถ้าน้อยกว่านี้มีโอกาสเด้งหลุด\n\n• ขั้นต่ำ: เครื่องแรม 4 GB (iPhone 11, 12, 13) ต้องเพิ่มแรม และตั้งกราฟิกระดับ \"ต่ำ\"\n• แนะนำ: เครื่องแรม 6 GB ขึ้นไป (iPhone 12 Pro, 13 Pro, 14, 15 ขึ้นไป) และเพิ่มแรมแล้ว\n\nวิธีเพิ่มแรม: เซ็นแอพใหม่โดยเปิดตัวเลือก increased memory limit",
+    "title_en": "📢 Check your RAM before playing",
+    "text_en": "{ram}\n\nThis game needs about 3 GB of RAM. With less, it may close by itself.\n\n• Minimum: 4 GB phones (iPhone 11, 12, 13), with RAM increased and graphics set to \"Low\"\n• Recommended: 6 GB phones or better (iPhone 12 Pro, 13 Pro, 14, 15 and later), with RAM increased\n\nTo increase RAM: re-sign the app with the increased memory limit option on"
+  }
 }
