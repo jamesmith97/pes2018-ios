@@ -482,6 +482,8 @@ NSString* PESTr(NSString* thai)
         @"ภาษา / Language": @"Language / ภาษา",
         @"ภาษาไทย": @"ภาษาไทย (Thai)",
         @"เปลี่ยนภาษาแล้ว": @"Language changed",
+        @"ปิดแอพแล้วเปิดใหม่เพื่อเปลี่ยนภาษาทุกหน้า": @"Close and reopen the app to switch every screen",
+        @"ปิดแอพตอนนี้": @"Close the app now",
         @"บางหน้าจะเปลี่ยนภาษาหลังเปิดแอพใหม่": @"Some screens switch language after you reopen the app",
     };
     NSString* found = english[thai];

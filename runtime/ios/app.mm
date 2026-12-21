@@ -1624,6 +1624,7 @@ static NSDictionary* PESFetchRanking(NSString* server)
     UIButton* _settingsButton;
     UIButton* _aboutButton;
     UIButton* _heartButton;    // ❤️ for the maker, counted by the stats worker
+    UIButton* _langButton;     // 🌐 TH / EN at the top right: the launcher's language
     UIButton* _rankButton;     // 🏆 beside the chat: the online ranking (shown when updates.json names a server)
     UIButton* _chatButton;     // floating 💬: the players' chat room (chat.mm); the player can drag it
     bool _chatDragging;
@@ -1904,6 +1905,12 @@ static NSDictionary* PESFetchRanking(NSString* server)
     [_aboutButton addTarget:self action:@selector(showAbout) forControlEvents:UIControlEventTouchUpInside];
     [self styleGlassButton:_aboutButton];
     [_launcher addSubview:_aboutButton];
+
+    _langButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [_langButton setTitle:PESEnglish() ? @"🌐 EN ▾" : @"🌐 TH ▾" forState:UIControlStateNormal];
+    [_langButton addTarget:self action:@selector(languageTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self styleGlassButton:_langButton];
+    [_launcher addSubview:_langButton];
 
     _heartButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [_heartButton addTarget:self action:@selector(heartTapped) forControlEvents:UIControlEventTouchUpInside];
@@ -2444,6 +2451,13 @@ static NSDictionary* PESFetchRanking(NSString* server)
     }
 
     const CGFloat panelTop = edgeTop + 22.0 * scale;
+    {
+        // The language pill, above the right-hand card's top right corner.
+        _langButton.titleLabel.font = [UIFont systemFontOfSize:MAX(9.0, 11.0 * scale) weight:UIFontWeightBold];
+        const CGFloat langH = 19.0 * scale, langW = 66.0 * scale;
+        _langButton.frame = CGRectMake(w - edgeRight - langW, MAX(2.0, panelTop - langH - 3.0 * scale), langW, langH);
+        _langButton.layer.cornerRadius = langH / 2.0;
+    }
     const CGFloat panelH = MAX(150.0 * scale, h - panelTop - MAX(20.0 * scale, edgeBottom + 12.0 * scale));
     _downloadPanel.frame = CGRectMake(w - edgeRight - panelW, panelTop, panelW, panelH);
     _downloadPanel.layer.cornerRadius = 18.0 * scale;
@@ -2675,6 +2689,38 @@ static NSDictionary* PESFetchRanking(NSString* server)
         preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:PESTr(@"เข้าใจแล้ว") style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
+}
+
+// 🌐: choose Thai or English. Most launcher text is set when it is built, so the
+// change shows in full after the app reopens; it offers to close the app now
+// unless a download or an install would be cut off.
+- (void)languageTapped
+{
+    UIAlertController* sheet = [UIAlertController alertControllerWithTitle:@"ภาษา / Language" message:nil
+                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+    sheet.popoverPresentationController.sourceView = _langButton;
+    sheet.popoverPresentationController.sourceRect = _langButton.bounds;
+    for (NSArray* choice in @[ @[ @"🇹🇭 ภาษาไทย", @"th" ], @[ @"🇬🇧 English", @"en" ] ]) {
+        NSString* code = choice[1];
+        [sheet addAction:[UIAlertAction actionWithTitle:choice[0] style:UIAlertActionStyleDefault handler:^(UIAlertAction* a) {
+            if ([code isEqualToString:PESEnglish() ? @"en" : @"th"]) return;
+            [NSUserDefaults.standardUserDefaults setObject:code forKey:@"app_language"];
+            [NSUserDefaults.standardUserDefaults synchronize];
+            [self->_langButton setTitle:PESEnglish() ? @"🌐 EN ▾" : @"🌐 TH ▾" forState:UIControlStateNormal];
+            const bool busy = g_installing.load() || self->_downloadManager.isRunning;
+            UIAlertController* done = [UIAlertController alertControllerWithTitle:PESTr(@"เปลี่ยนภาษาแล้ว")
+                message:busy ? PESTr(@"บางหน้าจะเปลี่ยนภาษาหลังเปิดแอพใหม่")
+                             : PESTr(@"ปิดแอพแล้วเปิดใหม่เพื่อเปลี่ยนภาษาทุกหน้า")
+                preferredStyle:UIAlertControllerStyleAlert];
+            if (!busy)
+                [done addAction:[UIAlertAction actionWithTitle:PESTr(@"ปิดแอพตอนนี้") style:UIAlertActionStyleDestructive
+                                                       handler:^(UIAlertAction* b) { exit(0); }]];
+            [done addAction:[UIAlertAction actionWithTitle:PESTr(@"ภายหลัง") style:UIAlertActionStyleCancel handler:nil]];
+            [self presentViewController:done animated:YES completion:nil];
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:PESTr(@"ยกเลิก") style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:sheet animated:YES completion:nil];
 }
 
 - (void)styleGlassButton:(UIButton*)button
