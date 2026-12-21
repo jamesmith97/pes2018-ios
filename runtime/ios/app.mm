@@ -40,10 +40,12 @@
 #import "chat.h"
 #import "lang.h"
 #import "reports.h"
+#import "cloudsave.h"
 #import "donate.h"
 
 #include <filesystem>
 #include <pthread.h>
+#include <sys/utsname.h>
 #include <unistd.h>
 #include <mach/mach.h>
 #include <mach/mach_host.h>
@@ -421,6 +423,52 @@ namespace
     }
 
     // ---- the Settings app page (cmake/ios/Settings.bundle) -------------------
+    // The graphics presets (Settings > Performance > preset): each writes the
+    // settings it stands for. Choosing any of those settings by hand turns the
+    // preset to "custom".
+    void ApplyQualityPreset(NSString* preset)
+    {
+        NSDictionary* values = @{
+            @"low": @{ @"resolution": @"performance", @"aa_level": @"off", @"fxaa": @NO, @"shadow_quality": @"normal",
+                       @"texture_detail": @"normal", @"crowd": @"reduced", @"dynamic_res": @YES, @"aniso": @"4",
+                       @"framerate": @"30" },
+            @"medium": @{ @"resolution": @"native", @"aa_level": @"on", @"fxaa": @NO, @"shadow_quality": @"normal",
+                          @"texture_detail": @"normal", @"crowd": @YES, @"dynamic_res": @NO, @"aniso": @"8",
+                          @"framerate": @"60" },
+            @"high": @{ @"resolution": @"sharp", @"aa_level": @"4", @"fxaa": @YES, @"shadow_quality": @"sharp",
+                        @"texture_detail": @"sharp", @"crowd": @YES, @"dynamic_res": @NO, @"aniso": @"16",
+                        @"framerate": @"60" },
+        }[preset];
+        if (!values) return;
+        NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
+        [values enumerateKeysAndObjectsUsingBlock:^(NSString* key, id value, BOOL*) { [d setObject:value forKey:key]; }];
+        [d setObject:preset forKey:@"quality_preset"];
+    }
+
+    // The first launch picks a preset for the phone: A16 and newer (iPhone 14 Pro
+    // and later) high, A15 medium, older low; iPads with an M chip high. Only when
+    // nothing was set by hand yet.
+    void AutoQualityPreset()
+    {
+        NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
+        if ([d objectForKey:@"auto_preset_v1"]) return;
+        NSDictionary* mine = [d persistentDomainForName:NSBundle.mainBundle.bundleIdentifier ?: @""];
+        struct utsname u;
+        uname(&u);
+        NSString* model = [NSString stringWithUTF8String:u.machine] ?: @"";
+        int major = 0, minor = 0;
+        NSString* tier = @"medium";
+        if (sscanf(u.machine, "iPhone%d,%d", &major, &minor) == 2)
+            tier = major >= 15 ? @"high" : major == 14 ? @"medium" : @"low";
+        else if (sscanf(u.machine, "iPad%d,%d", &major, &minor) == 2)
+            tier = (major >= 14 || (major == 13 && minor >= 4)) ? @"high" : major >= 13 ? @"medium" : @"low";
+        if (NSProcessInfo.processInfo.physicalMemory < 3500ull * 1024 * 1024) tier = @"low";
+        const bool untouched = !mine[@"resolution"] && !mine[@"aa_level"] && !mine[@"framerate"] && !mine[@"quality_preset"];
+        if (untouched) ApplyQualityPreset(tier);
+        [d setObject:untouched ? tier : @"kept" forKey:@"auto_preset_v1"];
+        LOGI("ios: first-launch graphics preset for %s: %s", model.UTF8String, untouched ? tier.UTF8String : "kept the player's settings");
+    }
+
     // Read once as the app starts, into the PES17_ switches the runtime reads.
     // Set without overwriting, before perf.cpp's defaults (which also do not
     // overwrite) -- and Documents/env_override, which does overwrite, still
@@ -455,6 +503,7 @@ namespace
                                @"fxaa": @NO, @"chat_match_banner": @YES, @"app_language": @"th", @"shadow_quality": @"normal", @"texture_detail": @"normal",
                                @"ring_always": @YES, @"stick_fixed": @NO, @"my_team": @"home", @"button_type": @"type1" }];
 
+        AutoQualityPreset();
         // Individual Settings.bundle controls are authoritative. Do not apply a
         // hidden quality_preset here: Root.plist exposes per-setting controls,
         // and rewriting them at every launch silently discards the player's choices.
@@ -3321,6 +3370,18 @@ static NSString* const kStoreBase = @"https://raw.githubusercontent.com/jamesmit
         [page dismissViewControllerAnimated:YES completion:^{ [self chooseSaves]; }];
     }] forControlEvents:UIControlEventTouchUpInside];
     [root addArrangedSubview:local];
+    UIButton* cloud = [UIButton buttonWithType:UIButtonTypeSystem];
+    [cloud setTitle:PESTr(@"☁️  สำรอง / กู้เซฟบนคลาวด์") forState:UIControlStateNormal];
+    [cloud setTitleColor:UIColor.whiteColor forState:UIControlStateNormal]; cloud.backgroundColor = PESCardBG(); cloud.layer.borderWidth = 1; cloud.layer.borderColor = PESCardBorder().CGColor;
+    cloud.layer.cornerRadius = 11; [cloud.heightAnchor constraintEqualToConstant:48].active = YES;
+    [cloud addAction:[UIAction actionWithHandler:^(__kindof UIAction* action) {
+        [page dismissViewControllerAnimated:YES completion:^{
+            NSString* server = self->_statsURL.length ? self->_statsURL : [NSUserDefaults.standardUserDefaults stringForKey:@"stats_url"];
+            NSString* docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+            PESCloudSaveMenu(self, server, [docs stringByAppendingPathComponent:@"saves"]);
+        }];
+    }] forControlEvents:UIControlEventTouchUpInside];
+    [root addArrangedSubview:cloud];
     UIButton* close = [UIButton buttonWithType:UIButtonTypeSystem];
     [close setTitle:PESTr(@"ปิด") forState:UIControlStateNormal]; [close setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
     [close.heightAnchor constraintEqualToConstant:44].active = YES;
@@ -4550,6 +4611,7 @@ static NSString* PESSizeText(unsigned long long n)
         @"fxaa", @"shadow_quality", @"texture_detail"
     ]];
     if ([profileKeys containsObject:key]) [defaults setObject:@"custom" forKey:@"quality_preset"];
+    if ([key isEqualToString:@"quality_preset"]) ApplyQualityPreset(value);
     ApplyUserSettings();
     if ([key isEqualToString:@"thermal_protection"])
         UpdateThermalStatus(); // apply the current iOS thermal state immediately, without waiting for another notification

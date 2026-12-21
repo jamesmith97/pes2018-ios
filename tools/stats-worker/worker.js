@@ -36,7 +36,16 @@ const DEFAULT_MAX_DEVICES = 2;
 //        a player's log (the app sends the last 400 KB), at most one every 2 minutes per device.
 //   GET  /crash?admin=<ADMIN_KEY>            -> the last 100 reports (no logs)
 //   GET  /crash/log?id=<n>&admin=<ADMIN_KEY> -> one report's log as a text download
+//   Cloud saves, keyed by a 12-character save code the phone makes (A-Z, 2-9):
+//   POST /save/part {"code":..,"device":..,"upload":<ms>,"part":n,"parts":N,"data":base64 <= 1.5 MB}
+//   POST /save/done {"code":..,"upload":..,"parts":N,"size":bytes} -> makes that upload the save and
+//        drops the older one (an upload cut short never replaces a good save)
+//   GET  /save/info?code=..          -> { ok, parts, size, at }
+//   GET  /save/part?code=..&part=n   -> the bytes of one part
 const ONLINE_WINDOW = 120000;
+const SAVE_CODE = /^[A-Z2-9]{12}$/;
+const SAVE_PART = 1536 * 1024;
+const SAVE_PARTS = 20;
 const MAX_LOG = 512 * 1024;
 const CRASH_EVERY = 120000;
 const MAX_IMAGE = 300 * 1024;
@@ -218,6 +227,54 @@ async function readCrashes(db, env, url) {
   return json({ reports: rows.results });
 }
 
+function b64bytes(s) {
+  const bin = atob(s);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+async function savePart(db, body) {
+  const code = String(body.code || "");
+  const upload = parseInt(body.upload, 10) || 0, part = parseInt(body.part, 10), parts = parseInt(body.parts, 10);
+  if (!SAVE_CODE.test(code) || !upload || !(parts >= 1 && parts <= SAVE_PARTS) || !(part >= 0 && part < parts) ||
+      typeof body.data !== "string") return json({ ok: false, reason: "bad" }, 400);
+  let data;
+  try { data = b64bytes(body.data); } catch (e) { return json({ ok: false, reason: "bad" }, 400); }
+  if (data.length > SAVE_PART) return json({ ok: false, reason: "big" }, 413);
+  await db.prepare("INSERT OR REPLACE INTO cloud_saves (code, upload, part, data) VALUES (?, ?, ?, ?)")
+    .bind(code, upload, part, data).run();
+  return json({ ok: true });
+}
+
+async function saveDone(db, body) {
+  const code = String(body.code || "");
+  const upload = parseInt(body.upload, 10) || 0, parts = parseInt(body.parts, 10) || 0, size = parseInt(body.size, 10) || 0;
+  if (!SAVE_CODE.test(code) || !upload || !(parts >= 1 && parts <= SAVE_PARTS)) return json({ ok: false, reason: "bad" }, 400);
+  const have = await db.prepare("SELECT COUNT(*) AS n FROM cloud_saves WHERE code = ? AND upload = ?").bind(code, upload).first();
+  if (!have || have.n !== parts) return json({ ok: false, reason: "missing" });
+  const device = typeof body.device === "string" ? body.device.toLowerCase().slice(0, 32) : "";
+  await db.batch([
+    db.prepare("INSERT OR REPLACE INTO cloud_save_meta (code, upload, parts, size, at, device) VALUES (?, ?, ?, ?, ?, ?)")
+      .bind(code, upload, parts, size, Date.now(), device),
+    db.prepare("DELETE FROM cloud_saves WHERE code = ? AND upload <> ?").bind(code, upload),
+  ]);
+  return json({ ok: true });
+}
+
+async function readSave(db, url) {
+  const code = url.searchParams.get("code") || "";
+  if (!SAVE_CODE.test(code)) return json({ ok: false, reason: "bad" }, 400);
+  const meta = await db.prepare("SELECT upload, parts, size, at FROM cloud_save_meta WHERE code = ?").bind(code).first();
+  if (!meta) return json({ ok: false, reason: "none" }, 404);
+  if (url.pathname === "/save/info") return json({ ok: true, parts: meta.parts, size: meta.size, at: meta.at });
+  const part = parseInt(url.searchParams.get("part") || "-1", 10);
+  const row = await db.prepare("SELECT data FROM cloud_saves WHERE code = ? AND upload = ? AND part = ?")
+    .bind(code, meta.upload, part).first();
+  if (!row) return json({ ok: false, reason: "none" }, 404);
+  return new Response(row.data, { headers: { "content-type": "application/octet-stream", "cache-control": "no-store" } });
+}
+
 async function postChat(db, body, env) {
   const device = typeof body.device === "string" ? body.device.toLowerCase() : "";
   const name = typeof body.name === "string" ? body.name.trim().slice(0, 20) : "";
@@ -311,6 +368,12 @@ export default {
       if (request.method === "GET" && pathname === "/chat") return await readChat(env.DB, new URL(request.url));
       if (request.method === "POST" && pathname === "/chat")
         return await postChat(env.DB, await request.json().catch(() => ({})), env);
+      if (request.method === "POST" && pathname === "/save/part")
+        return await savePart(env.DB, await request.json().catch(() => ({})));
+      if (request.method === "POST" && pathname === "/save/done")
+        return await saveDone(env.DB, await request.json().catch(() => ({})));
+      if (request.method === "GET" && (pathname === "/save/info" || pathname === "/save/part"))
+        return await readSave(env.DB, new URL(request.url));
       if (request.method === "POST" && pathname === "/crash")
         return await postCrash(env.DB, await request.json().catch(() => ({})));
       if (request.method === "GET" && (pathname === "/crash" || pathname === "/crash/log"))

@@ -61,3 +61,8 @@ After a game dies in front of the player (crash, kill, or a force-quit after a h
 - Run once in the D1 Console: `CREATE TABLE IF NOT EXISTS crash_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, device TEXT, build TEXT, model TEXT, ios TEXT, kind TEXT, note TEXT, log TEXT);` and `CREATE INDEX IF NOT EXISTS crash_device ON crash_reports (device, at);`
 - List reports in a browser: `https://<worker>/crash?admin=<ADMIN_KEY>`; download one: `https://<worker>/crash/log?id=<n>&admin=<ADMIN_KEY>`.
 - Clean up old ones: `DELETE FROM crash_reports WHERE at < (strftime('%s','now') - 30*86400) * 1000;`
+
+## Cloud saves (POST /save/part, /save/done; GET /save/info, /save/part; build 98)
+Saves > ☁️ backs up Documents/saves (no .bak copies) under a 12-character save code kept on the phone; typing the code on another phone restores it there (the old saves are kept as saves-before-cloud-<time>). Up to 20 parts of 1.5 MB in D1.
+- Run once: `CREATE TABLE IF NOT EXISTS cloud_saves (code TEXT, upload INTEGER, part INTEGER, data BLOB, PRIMARY KEY (code, upload, part));` and `CREATE TABLE IF NOT EXISTS cloud_save_meta (code TEXT PRIMARY KEY, upload INTEGER, parts INTEGER, size INTEGER, at INTEGER, device TEXT);`
+- Space used: `SELECT COUNT(*), SUM(size) FROM cloud_save_meta;`
