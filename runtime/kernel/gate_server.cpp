@@ -4,6 +4,7 @@
 // talks to it in the format worked out from the probe logs:
 //
 //   every byte of a packet is XORed with 5B 9F 2E 64 (repeating from its start)
+//   (a message longer than 1024 bytes comes in parts 0x0070, 0x0071 ..., 0x0072: see Take)
 //   header, 24 bytes: be16 0x0060, be16 body length, be32 sequence,
 //                     MD5 of (the first 8 header bytes + the body)
 //   body: Blowfish ECB (the title's own P/S tables at 83D85BF0, the 56-byte key
@@ -290,6 +291,8 @@ namespace
         uint32_t sequence = 0;
         std::shared_ptr<gate::ServerLink> remote;   // to the shared server; none: answer here
         std::vector<uint8_t> fromServer; // the server's bytes, split into packets for the log
+        // A message in parts (Take): [0] from the server, [1] from the title.
+        struct Parts { std::vector<uint8_t> payload; uint32_t raw = 0; uint8_t zipped = 0; } parts[2];
     };
 
     std::mutex g_lock;
@@ -464,21 +467,33 @@ namespace
                       (packet[4] << 24) | (packet[5] << 16) | (packet[6] << 8) | packet[7]);
         if (!g_blowfish.ready) { Log(std::string("gate <- packet ") + head + ", no key yet"); return; }
         g_blowfish.Run(body, false);
-        if (body.size() < 9) { Log(std::string("gate <- packet ") + head + ", short"); return; }
-        const uint32_t length = (body[0] << 24) | (body[1] << 16) | (body[2] << 8) | body[3];
-        const uint32_t raw = (body[4] << 24) | (body[5] << 16) | (body[6] << 8) | body[7];
-        std::vector<uint8_t> payload;
-        if (body[8] == 1)
+        // 0x60 is a whole message. A longer one than a body holds (1024 bytes) comes as
+        // 0x70 (which says the whole length first), 0x71 ... and 0x72.
+        const uint8_t kind = packet[1];
+        const bool more = kind == 0x71 || kind == 0x72;
+        const size_t fields = more ? 4 : kind == 0x70 ? 13 : 9;
+        if (body.size() < fields) { Log(std::string("gate <- packet ") + head + ", short"); return; }
+        auto be32At = [&](size_t at) { return uint32_t(body[at]) << 24 | body[at + 1] << 16 | body[at + 2] << 8 | body[at + 3]; };
+        const uint32_t length = be32At(kind == 0x70 ? 4 : 0);
+        Connection::Parts& parts = c.parts[answer];
+        if (!more) parts = { {}, be32At(fields - 5), body[fields - 1] };
+        parts.payload.insert(parts.payload.end(), body.begin() + fields,
+                             body.begin() + fields + std::min<size_t>(length, body.size() - fields));
+        constexpr size_t kMost = 1 << 20;   // of a whole message
+        if (parts.payload.size() > kMost || parts.raw > kMost)
+        { parts = {}; Log(std::string("gate <- packet ") + head + ", too long"); return; }
+        if (kind == 0x70 || kind == 0x71) return;
+        std::vector<uint8_t> payload = std::move(parts.payload);
+        if (parts.zipped == 1)
         {
-            payload.resize(raw ? raw : 1);
-            uLongf got = uLongf(payload.size());
-            const uLong have = uLong(std::min<size_t>(length, body.size() - 9));
-            if (uncompress(payload.data(), &got, body.data() + 9, have) != Z_OK)
-            { Log(std::string("gate <- packet ") + head + ", zlib failed"); return; }
-            payload.resize(got);
+            std::vector<uint8_t> unpacked(parts.raw ? parts.raw : 1);
+            uLongf got = uLongf(unpacked.size());
+            if (uncompress(unpacked.data(), &got, payload.data(), uLong(payload.size())) != Z_OK)
+            { parts = {}; Log(std::string("gate <- packet ") + head + ", zlib failed"); return; }
+            unpacked.resize(got);
+            payload = std::move(unpacked);
         }
-        else
-            payload.assign(body.begin() + 9, body.begin() + 9 + std::min<size_t>(length, body.size() - 9));
+        parts = {};
         const uint8_t* q = payload.data();
         Value message;
         if (!Read(q, q + payload.size(), message))
