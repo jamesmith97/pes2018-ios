@@ -32,7 +32,12 @@
 #include <string>
 #include <tuple>
 #include "gate_server.h"
+#include "objects.h"
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <mutex>
+#include <thread>
 #include <random>
 #include <vector>
 #include "trace.h"
@@ -96,6 +101,9 @@ namespace
         bool datagram = false;
         uint32_t peer = 0;      // where a connected datagram socket sends, 0 for none
         uint16_t peerPort = 0;
+        uint32_t event = 0;       // WSAEventSelect: the event to set, 0 for none
+        uint32_t interest = 0;    // and for what, FD_*
+        bool readNoted = false;   // told of what waits; again only after a receive
     };
     std::mutex g_socketLock;
     std::map<uint32_t, Socket> g_sockets;
@@ -798,6 +806,141 @@ namespace
         }
         return online::Get()->Waiting(socket.port);
     }
+
+    // ---- Events set when a socket has something to read. The title's match
+    // connection sleeps on them instead of asking select(). As in Winsock the
+    // event is set once for what waits, and again only after a receive.
+    constexpr uint32_t kFdRead = 1, kFdWrite = 2;
+    std::condition_variable g_selected;   // with g_socketLock
+
+    void ReceivedFrom(uint32_t handle)
+    {
+        std::lock_guard g(g_socketLock);
+        if (auto it = g_sockets.find(handle); it != g_sockets.end()) it->second.readNoted = false;
+    }
+
+    void WatchSockets()
+    {
+        std::vector<std::pair<uint32_t, uint32_t>> watched;   // socket, event
+        for (;;)
+        {
+            watched.clear();
+            bool any = false;
+            {
+                std::unique_lock g(g_socketLock);
+                for (const auto& [handle, socket] : g_sockets)
+                {
+                    if (!socket.event || !(socket.interest & kFdRead)) continue;
+                    any = true;
+                    if (!socket.readNoted) watched.push_back({ handle, socket.event });
+                }
+                if (!any) { g_selected.wait(g); continue; }
+            }
+            for (const auto& [handle, event] : watched)
+            {
+                if (!(IsProbeSocket(handle) ? gate::Readable(handle) : DatagramWaiting(handle))) continue;
+                {
+                    std::lock_guard g(g_socketLock);
+                    auto it = g_sockets.find(handle);
+                    if (it == g_sockets.end() || it->second.event != event) continue;
+                    it->second.readNoted = true;
+                }
+                if (auto object = kernel::LookupHandleAs<kernel::Event>(event)) object->Set("sockets");
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+}
+
+// Manual-reset, as WSACreateEvent's are.
+PPC_FUNC(__imp__NetDll_WSACreateEvent)
+{
+    ctx.r3.u64 = kernel::InsertHandle(std::make_shared<kernel::Event>(), "sockets", uint32_t(ctx.lr));
+}
+
+PPC_FUNC(__imp__NetDll_WSACloseEvent)
+{
+    const uint32_t event = ctx.r3.u32;
+    {
+        std::lock_guard g(g_socketLock);
+        for (auto& [handle, socket] : g_sockets)
+            if (socket.event == event) socket.event = socket.interest = 0;
+    }
+    ctx.r3.u64 = kernel::CloseHandle(event) ? 1 : 0;
+}
+
+PPC_FUNC(__imp__NetDll_WSAResetEvent)
+{
+    auto event = kernel::LookupHandleAs<kernel::Event>(ctx.r3.u32);
+    if (event) event->Reset();
+    ctx.r3.u64 = event ? 1 : 0;
+}
+
+// (xnc, socket, event, FD_* mask); a mask of 0 takes the event away.
+PPC_FUNC(__imp__NetDll_WSAEventSelect)
+{
+    static std::once_flag started;
+    std::call_once(started, [] { std::thread(WatchSockets).detach(); });
+    const uint32_t handle = ctx.r4.u32, event = ctx.r5.u32, interest = ctx.r6.u32;
+    {
+        std::lock_guard g(g_socketLock);
+        auto it = g_sockets.find(handle);
+        if (it == g_sockets.end()) { t_lastError = 10038; ctx.r3.u64 = uint32_t(-1); return; }
+        it->second.event = interest ? event : 0;
+        it->second.interest = interest;
+        it->second.readNoted = false;
+    }
+    g_selected.notify_all();
+    // Every socket here can always take more to send.
+    if (interest & kFdWrite)
+        if (auto object = kernel::LookupHandleAs<kernel::Event>(event)) object->Set("sockets");
+    if (kernel::OnlineProbe())
+    {
+        static std::atomic<uint32_t> logged{ 0 };
+        if (logged++ < 24)
+        {
+            char line[80];
+            std::snprintf(line, sizeof line, "socket %u: event %08x for %x", handle, event, interest);
+            kernel::ProbeLog(line);
+        }
+    }
+    ctx.r3.u64 = 0;
+}
+
+// (count, events, wait for all, milliseconds, alertable)
+PPC_FUNC(__imp__NetDll_WSAWaitForMultipleEvents)
+{
+    const uint32_t count = ctx.r3.u32, milliseconds = ctx.r6.u32;
+    const auto* events = GuestPtr<be32>(ctx.r4.u32);
+    if (!count || count > 64 || !events) { t_lastError = 10022; ctx.r3.u64 = uint32_t(-1); return; }
+    std::vector<std::shared_ptr<kernel::Event>> keep;
+    std::vector<kernel::Dispatcher*> objects;
+    for (uint32_t i = 0; i < count; i++)
+    {
+        auto event = kernel::LookupHandleAs<kernel::Event>(events[i]);
+        if (!event) { t_lastError = 6; ctx.r3.u64 = uint32_t(-1); return; }   // WSA_INVALID_HANDLE
+        objects.push_back(event.get());
+        keep.push_back(std::move(event));
+    }
+    const int64_t timeout = -int64_t(milliseconds) * 10000;
+    ctx.r3.u64 = kernel::Wait(objects.data(), count, ctx.r5.u32 != 0, milliseconds == 0xFFFFFFFF ? nullptr : &timeout);
+}
+
+PPC_FUNC(__imp__NetDll_WSASetLastError) { t_lastError = ctx.r3.u32; }
+
+// (xnc, socket, address, length*): where a connected datagram socket sends.
+PPC_FUNC(__imp__NetDll_getpeername)
+{
+    const Socket socket = FindSocket(ctx.r4.u32);
+    if (IsProbeSocket(ctx.r4.u32)) { ctx.r3.u64 = 0; return; }   // the stand-in server: connected, no address
+    if (!socket.peer) { t_lastError = 10057; ctx.r3.u64 = uint32_t(-1); return; }   // WSAENOTCONN
+    sockaddr_in name{};
+    name.sin_family = AF_INET;
+    name.sin_addr.s_addr = htonl(socket.peer);
+    name.sin_port = htons(socket.peerPort);
+    WriteSockAddr(ctx.r5.u32, name);
+    if (auto* length = GuestPtr<be32>(ctx.r6.u32)) *length = 16;
+    ctx.r3.u64 = 0;
 }
 
 // (socket, buffer, length, flags, to, toLength)
@@ -829,6 +972,7 @@ PPC_FUNC(__imp__NetDll_sendto)
 
 PPC_FUNC(__imp__NetDll_recvfrom)
 {
+    ReceivedFrom(ctx.r4.u32);
     const Socket socket = FindSocket(ctx.r4.u32);
     socket_t s = socket.host;
     if (s == socket_t(INVALID_SOCKET)) { t_lastError = 10038; ctx.r3.u64 = uint32_t(-1); return; }
@@ -915,6 +1059,7 @@ PPC_FUNC(__imp__NetDll_send)
 // (xnc, socket, buffer, length, flags)
 PPC_FUNC(__imp__NetDll_recv)
 {
+    ReceivedFrom(ctx.r4.u32);
     if (const Socket datagrams = FindSocket(ctx.r4.u32); datagrams.peer && online::Get())
     {
         online::Datagram datagram;
