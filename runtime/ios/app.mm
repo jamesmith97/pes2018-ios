@@ -67,7 +67,7 @@
 #include <thread>
 
 namespace android::detail { std::string LogTail(); }
-namespace pes { std::string CurrentProcedure(); }
+namespace pes { std::string CurrentProcedure(); bool ReplaySkippable(); void SkipReplay(); }
 
 // ---- what jni.cpp holds on Android ------------------------------------------
 namespace
@@ -1768,6 +1768,7 @@ static NSDictionary* PESFetchRanking(NSString* server)
     UIButton* _gameChatButton; // 💬 over the running game, on/off in the ⚽ quick menu ("chat_in_match")
     UILabel* _gameChatBadge;   // its unread count
     bool _gameChatDragging, _gameChatShown;
+    UIButton* _skipReplay;     // "ข้ามรีเพลย์ ⏭", up only while a replay can be skipped
     NSTimer* _chatTimer;       // checks the chat every 20 s while the launcher shows
     bool _chatChecking;
     UILabel* _playersLabel;    // how many devices have opened the app
@@ -2417,6 +2418,18 @@ static NSDictionary* PESFetchRanking(NSString* server)
     [_gameChatButton addSubview:_gameChatBadge];
     [_game addSubview:_gameChatButton];
 
+    _skipReplay = [UIButton buttonWithType:UIButtonTypeSystem];
+    [_skipReplay setTitle:PESTr(@"ข้ามรีเพลย์ ⏭") forState:UIControlStateNormal];
+    [_skipReplay setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    _skipReplay.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightBold];
+    _skipReplay.backgroundColor = [UIColor colorWithRed:0.07 green:0.09 blue:0.08 alpha:0.75];
+    _skipReplay.layer.borderWidth = 1.5;
+    _skipReplay.layer.borderColor = PESLime().CGColor;
+    _skipReplay.layer.cornerRadius = 19;
+    _skipReplay.hidden = YES;
+    [_skipReplay addTarget:self action:@selector(skipReplayTapped) forControlEvents:UIControlEventTouchUpInside];
+    [_game addSubview:_skipReplay];
+
     // When a TV is plugged in over HDMI, the game moves to the TV and the phone
     // becomes the gamepad: keep the touch controls, and cover the (now blank)
     // game view with a "playing on TV" note.
@@ -2513,6 +2526,8 @@ static NSDictionary* PESFetchRanking(NSString* server)
         CGFloat cy = std::clamp<CGFloat>(h * fy, ballD * 0.5, h - ballD * 0.5);
         _ball.center = CGPointMake(cx, cy);
     }
+    // Under the top row of buttons, in the middle.
+    _skipReplay.frame = CGRectMake(w / 2.0 - 75.0, h * 0.24, 150.0, 38.0);
     // The game's 💬: where the player left it, or the left edge between the
     // shoulder buttons and the stick, which no control uses.
     if (!_gameChatDragging) {
@@ -5301,6 +5316,11 @@ static NSString* PESSizeText(unsigned long long n)
     [self presentViewController:page animated:YES completion:nil];
 }
 
+- (void)skipReplayTapped
+{
+    pes::SkipReplay();
+}
+
 // ---- the chat over the running game -------------------------------------------------
 - (CGPoint)gameChatClamp:(CGPoint)c
 {
@@ -6031,6 +6051,13 @@ static NSString* PESSizeText(unsigned long long n)
         // dragging the ball stutter.
         if (showBall && !_ballShown) [_game bringSubviewToFront:_ball];
         _ballShown = showBall;
+    }
+    if (_skipReplay) {
+        const BOOL show = g_started.load() && _statusGone && pes::ReplaySkippable();
+        if (_skipReplay.hidden != !show) {
+            _skipReplay.hidden = !show;
+            if (show) [_game bringSubviewToFront:_skipReplay];
+        }
     }
     if (_gameChatButton) {
         const BOOL show = g_started.load() && _playRequested && _statusGone &&

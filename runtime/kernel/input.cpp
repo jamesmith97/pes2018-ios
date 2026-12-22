@@ -43,6 +43,8 @@
 #endif
 #include "trace.h"
 
+namespace pes { void SkipReplay(); }
+
 namespace
 {
     // XINPUT_GAMEPAD, big-endian in guest memory.
@@ -489,6 +491,8 @@ PPC_FUNC(__imp__XamInputGetState)
         // them: cutscenes may poll the pad here rather than for key presses.
         if (latch.buttons != pad.buttons)
             LOGI("pad: user %u buttons %04X, read by %08X", user, pad.buttons, uint32_t(ctx.lr));
+        // A or START, freshly pressed during a replay, skips it (pes_hooks.cpp).
+        if (pad.buttons & ~latch.buttons & (0x1000 | 0x0010)) pes::SkipReplay();
         const bool changed = latch.buttons != pad.buttons ||
                              std::memcmp(latch.triggers, triggers, sizeof triggers) != 0 ||
                              std::memcmp(latch.axes, axes, sizeof axes) != 0;

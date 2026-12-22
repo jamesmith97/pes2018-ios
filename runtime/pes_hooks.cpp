@@ -504,3 +504,75 @@ void pes17::FillHandlerSlots(uint8_t* base)
 {
     *(PPCFunc**)(base + guest::FunctionSlotOffset(0x83353368u, uint32_t(PPC_CODE_BASE))) = pes_handler_83353368;
 }
+
+// ---- skipping replays ---------------------------------------------------------
+// The replays after goals and chances run from a director object (step function
+// 83A17958). Once its fade is over it asks 83A1A5C8 every frame "does the player
+// want to skip?"; a yes makes it take its own way out: the closing fade, next cut
+// = 0x10 (none), and back to the match. The title's own answer never came to yes
+// on a phone, whatever was pressed: it can be held back by an option (the byte
+// 83A1A310 tests, at +0x36C) and otherwise reads one button of its own pad object.
+// So the answer is given here, from a press on the pad or the app's skip button.
+// Highlights have a director of their own, which asks 83A1EFA8 and honours the
+// "skip" flag at +0x11.
+namespace
+{
+    std::atomic<int64_t> g_skipAsked{ 0 };     // when the player asked (ms, 0: not)
+    std::atomic<int64_t> g_skippableAt{ 0 };   // when a director last took the question
+    int64_t NowMs()
+    {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+    bool SkipAsked()
+    {
+        const int64_t at = g_skipAsked.load(std::memory_order_relaxed);
+        return at && NowMs() - at < 3000;
+    }
+}
+namespace pes
+{
+    bool ReplaySkippable() { return NowMs() - g_skippableAt.load(std::memory_order_relaxed) < 400; }
+    void SkipReplay() { if (ReplaySkippable()) g_skipAsked.store(NowMs(), std::memory_order_relaxed); }
+}
+
+GUEST_HOOK(83A1A5C8)
+{
+    const uint32_t self = ctx.r3.u32;
+    // Cut type 10 is the replay opened from the pause menu: the player works that
+    // one with the pad and leaves it by its own menu.
+    const bool own = *GuestPtr<uint8_t>(self + 0x0A) == 10;
+    const int64_t now = NowMs();
+    if (!own && now - g_skippableAt.exchange(now, std::memory_order_relaxed) > 1000)
+        LOGI("replay: starts, cut %u, controller %u, reads %s", *GuestPtr<uint8_t>(self + 0x0A),
+             *GuestPtr<uint8_t>(self + 0x09), *GuestPtr<uint8_t>(self + 0x3C8) ? "one pad" : "any pad");
+    GUEST_ORIG(83A1A5C8)(ctx, base);
+    if (own) return;
+    if (ctx.r3.u8) { LOGI("replay: skipped by the title itself"); g_skipAsked.store(0); return; }
+    if (!SkipAsked()) return;
+    // Not while a fade runs: the title doesn't take a skip then either.
+    sub_838E1860(ctx, base);                       // the fade manager
+    ctx.r4.u64 = *GuestPtr<be32>(self + 0x2C);     // this director's fade
+    sub_838E1B38(ctx, base);                       // is it still?
+    const bool still = ctx.r3.u8 != 0;
+    ctx.r3.u64 = still ? 1 : 0;
+    if (still)
+    {
+        g_skipAsked.store(0);
+        LOGI("replay: skipped by the player");
+    }
+}
+
+GUEST_HOOK(83A1EFA8)
+{
+    const uint32_t self = ctx.r3.u32;
+    g_skippableAt.store(NowMs(), std::memory_order_relaxed);
+    uint8_t& flag = *GuestPtr<uint8_t>(self + 0x11);
+    const uint8_t before = flag;
+    const bool asked = SkipAsked();
+    if (asked) flag = 1;
+    GUEST_ORIG(83A1EFA8)(ctx, base);
+    if (!asked) return;
+    if (ctx.r3.u8) { g_skipAsked.store(0); LOGI("replay: highlight skipped by the player"); }
+    else flag = before;   // not yet (a fade): ask again next frame
+}
