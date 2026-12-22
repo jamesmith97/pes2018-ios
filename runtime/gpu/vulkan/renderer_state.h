@@ -239,6 +239,7 @@ namespace vk::renderer::detail
         Resolved copies[kFrameSlots];
         uint32_t newest = 0;        // the copy the last resolve wrote
         uint64_t frame = UINT64_MAX;  // and the frame it wrote it in
+        uint64_t shown = 0;           // the frame a swap last presented it in
         // A fetch smaller than the surface: PES 2017 resolves its exposure into
         // 8x1 of a 32-wide surface and fetches it as a 1x1 texture. Normalised
         // coordinates over the whole copy land on texel 16, which no resolve
@@ -779,6 +780,7 @@ namespace vk::renderer::detail
     uint64_t CompletedSerial();
     void NoteCompleted();
     // Destroying an image the GPU may still use.
+    void ReleaseIdleResolves();
     bool RetireBeforeDestroy();
     // Moves the scene scale to where the dynamic controller has it, rebuilding the
     // full-frame surfaces at the new size. At a frame boundary, after a frame that

@@ -20,6 +20,7 @@
 #include "framegen.h"
 #include "texture_cache.h"
 #include "texture_store.h"
+#include "image_memory.h"
 #include "texture_formats.h"
 #include "../internal.h"
 #include "../texture.h"
@@ -263,12 +264,90 @@ namespace vk::renderer::detail
         return true;
     }
 
-    void GiveBackStaging(const Staging& staging)
+    uint64_t g_stagingUsed = 0;   // the frame a buffer was last given back in
+
+    void FreeStaging(const Staging& staging)
     {
-        if (g_spareStaging.size() < kMostSpareStaging) { g_spareStaging.push_back(staging); return; }
         vkUnmapMemory(g.device, staging.memory);
         vkDestroyBuffer(g.device, staging.buffer, nullptr);
         vkFreeMemory(g.device, staging.memory, nullptr);
+    }
+
+    void GiveBackStaging(const Staging& staging)
+    {
+        g_stagingUsed = g.frames;
+        if (g_spareStaging.size() < kMostSpareStaging) { g_spareStaging.push_back(staging); return; }
+        FreeStaging(staging);
+    }
+
+    // Four bytes a pixel: near enough for every format a resolve is made in but the wide ones.
+    uint64_t BytesOf(const Resolved& r)
+    {
+        return r.image ? uint64_t(HostOf(r.width, r.scale)) * HostOf(r.height, r.scale) * 4 : 0;
+    }
+
+    // Images nothing can read again go. Every address the title ever resolves to had
+    // kFrameSlots images for the rest of the run, and a screen of players composes its kits and
+    // faces at dozens of addresses it never comes back to: about 390 MB after one visit to the
+    // myClub member list, and the footprint only ever grew. Once an address has been
+    // left alone for a while, a draw or a swap reads only the newest copy (TextureSetFor), and not
+    // even that once it was written back to guest memory. A copy that is still the only place its
+    // picture exists always stays.
+    void ReleaseIdleResolves()
+    {
+        constexpr uint64_t kEvery = 120, kIdleFrames = 300;
+        constexpr uint64_t kWorthwhile = 8ull << 20;   // releasing waits for the GPU
+        if (g.frames % kEvery || !g_pendingWriteBacks.empty()) return;
+
+        if (!g_spareStaging.empty() && g.frames - g_stagingUsed >= kIdleFrames)
+        {
+            for (const Staging& staging : g_spareStaging) FreeStaging(staging);
+            g_spareStaging.clear();
+        }
+
+        std::vector<Resolved*> idle;
+        uint64_t bytes = 0;
+        for (auto& [address, ring] : g.resolvedTo)
+        {
+            if (ring.frame == UINT64_MAX || g.frames - ring.frame < kIdleFrames) continue;
+            const bool shown = ring.shown && g.frames - ring.shown < kIdleFrames;
+            for (uint32_t i = 0; i < kFrameSlots; i++)
+            {
+                if (i == ring.newest && (shown || !ring.copies[i].writtenBack)) continue;
+                for (Resolved* r : { &ring.copies[i], &ring.exact[i] })
+                    if (r->image) { idle.push_back(r); bytes += BytesOf(*r); }
+            }
+        }
+        if (bytes < kWorthwhile || !RetireBeforeDestroy()) return;
+        vk::textures::ForgetSets();   // as MakeResolveImage does: a new view can get an old handle
+        for (Resolved* r : idle)
+        {
+            if (r->view) vkDestroyImageView(g.device, r->view, nullptr);
+            if (r->gammaView) vkDestroyImageView(g.device, r->gammaView, nullptr);
+            vkDestroyImage(g.device, r->image, nullptr);
+            if (r->memory) vkFreeMemory(g.device, r->memory, nullptr);
+            const bool writtenBack = r->writtenBack;
+            *r = Resolved{};
+            r->writtenBack = writtenBack;   // fetches go on reading guest memory
+        }
+        LOGI("renderer: released %zu idle resolve images (%llu MB)", idle.size(), (unsigned long long)(bytes >> 20));
+    }
+
+    // Beside "mem: footprint": what the renderer's share of it is.
+    void LogMemoryHeld()
+    {
+        uint64_t resolves = 0, count = 0, staging = 0;
+        for (const auto& [address, ring] : g.resolvedTo)
+            for (uint32_t i = 0; i < kFrameSlots; i++)
+                for (const Resolved* r : { &ring.copies[i], &ring.exact[i] })
+                    if (r->image) { count++; resolves += BytesOf(*r); }
+        for (const Staging& s : g_spareStaging) staging += s.bytes;
+        const vk::imagememory::Totals images = vk::imagememory::Held();
+        LOGI("mem: textures %llu MB in %llu MB of blocks and %llu MB alone; %llu resolve images %llu MB;"
+             " write-back buffers %llu MB; %zu targets",
+             (unsigned long long)(vk::textures::LiveBytes() >> 20), (unsigned long long)(images.blockBytes >> 20),
+             (unsigned long long)(images.aloneBytes >> 20), (unsigned long long)count,
+             (unsigned long long)(resolves >> 20), (unsigned long long)(staging >> 20), g.targets.size());
     }
 
     // The copy's pixels into guest memory as the Xenos stores them: 2D tiled, with the R/B
@@ -1018,6 +1097,8 @@ void vk::renderer::Swap(uint32_t frontBuffer)
                          count, made);
 #if defined(PES17_IOS)
                     android::perf::WatchMemory();
+                    static uint32_t seconds = 0;
+                    if (++seconds % 10 == 0) LogMemoryHeld();
 #endif
                     // While the scene is frozen (a possible loader hang), sample the
                     // data-pack loader's completion word at the fixed global 0x84013920
@@ -1232,6 +1313,7 @@ void vk::renderer::Swap(uint32_t frontBuffer)
         }
         return;
     }
+    found->second.shown = g.frames;
     Resolved& frame = found->second.copies[found->second.newest];
     static bool presentedOnce = false;
     if (!presentedOnce) { presentedOnce = true; LOGI("renderer: first frame presented, from the resolve at %08X", frontBuffer); }
