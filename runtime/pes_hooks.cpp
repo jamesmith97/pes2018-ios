@@ -447,6 +447,19 @@ GUEST_HOOK(82EDF140)
     if (after != before && kernel::OnlineProbe()) MatchingStep("quick match", before, after, *GuestPtr<be32>(self + 0x60));
 }
 
+// The session object's own step, once a frame: state +0x48 (1 = being made,
+// 2 = being joined, 7 = ready, 0xC = failed), step of that state's list +0x50.
+GUEST_HOOK(82F25DA8)
+{
+    const uint32_t self = ctx.r3.u32, state = *GuestPtr<be32>(self + 0x48), step = *GuestPtr<be32>(self + 0x50);
+    GUEST_ORIG(82F25DA8)(ctx, base);
+    const uint32_t now = *GuestPtr<be32>(self + 0x48);
+    if (now == state || !kernel::OnlineProbe()) return;
+    char line[120];
+    std::snprintf(line, sizeof line, "matching: session %u -> %u at step %u", state, now, step);
+    kernel::ProbeLog(line);
+}
+
 GUEST_HOOK(82DE5008)
 {
     if (kernel::OnlineProbe())

@@ -91,6 +91,7 @@ namespace
     UILabel* _online;
     NSTimer* _timer;
     bool _loading;
+    bool _toEnd;            // this phone just posted: show the end after the next load
     NSLayoutConstraint* _bottom;
 }
 
@@ -373,6 +374,13 @@ namespace
             id on = obj[@"online"];
             if ([on isKindOfClass:NSNumber.class])
                 s->_online.text = [NSString stringWithFormat:PESTr(@"🟢 ออนไลน์ %ld คน"), MAX(1L, (long)[on longValue])];
+            // Where to be afterwards. Opening: at the first message not read yet, or
+            // at the newest. Later: follow new messages only from the end, so
+            // someone reading older ones stays where they are.
+            const bool opening = s->_lastId == 0;
+            const long long seen = (long long)[NSUserDefaults.standardUserDefaults doubleForKey:@"chat_last_seen"];
+            UITableView* t = s->_table;
+            const bool atEnd = t.contentOffset.y + t.bounds.size.height - t.adjustedContentInset.bottom >= t.contentSize.height - 80;
             for (NSDictionary* m in list) {
                 if (![m isKindOfClass:NSDictionary.class]) continue;
                 const long long mid = [m[@"id"] longLongValue];
@@ -416,10 +424,25 @@ namespace
             }
             if (reactionsChanged && !list.count) [s->_table reloadData];
             if (list.count) {
-                [s->_table reloadData];
-                if (s->_messages.count)
-                    [s->_table scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:s->_messages.count - 1 inSection:0]
-                                     atScrollPosition:UITableViewScrollPositionBottom animated:YES];
+                [t reloadData];
+                const NSUInteger count = s->_messages.count;
+                NSUInteger row = count;   // the first unread one, when opening
+                if (opening && seen > 0)
+                    row = [s->_messages indexOfObjectPassingTest:^BOOL(NSDictionary* m, NSUInteger, BOOL*) {
+                        return [m[@"id"] longLongValue] > seen;
+                    }];
+                const bool unread = row < count;   // NSNotFound is past the end
+                if (count && (opening || atEnd || s->_toEnd)) {
+                    NSIndexPath* path = [NSIndexPath indexPathForRow:unread ? row : count - 1 inSection:0];
+                    const UITableViewScrollPosition where = unread ? UITableViewScrollPositionTop : UITableViewScrollPositionBottom;
+                    // Rows measure themselves as they appear, so the first jump
+                    // lands by estimate; the second one lands exactly.
+                    for (int i = 0; i < 2; i++) {
+                        [t scrollToRowAtIndexPath:path atScrollPosition:where animated:NO];
+                        [t layoutIfNeeded];
+                    }
+                }
+                s->_toEnd = false;
             }
         });
     }] resume];
@@ -508,7 +531,7 @@ namespace
             s->_photo.enabled = YES;
             s->_attach.enabled = YES;
             const BOOL ok = [obj isKindOfClass:NSDictionary.class] && [obj[@"ok"] boolValue];
-            if (ok) { s->_field.text = @""; [s cancelReply]; [s load]; return; }
+            if (ok) { s->_field.text = @""; [s cancelReply]; s->_toEnd = true; [s load]; return; }
             NSString* reason = [obj isKindOfClass:NSDictionary.class] ? obj[@"reason"] : nil;
             if ([reason isEqual:@"slow"]) s->_note.text = PESTr(@"ส่งถี่เกินไป รอสักครู่แล้วส่งใหม่");
             else if ([reason isEqual:@"slow_image"]) s->_note.text = PESTr(@"ส่งรูปได้ทุก 30 วินาที รอสักครู่นะครับ");

@@ -532,8 +532,10 @@ namespace
         // One that wants Xbox Live needs a service that carries lobbies; without
         // one it is refused, and the title falls back to the offline path
         // instead of waiting on a service that never answers.
+        // The game server (kernel/gate_server.cpp) is such a service too: it
+        // pairs the players itself and only needs the session to exist.
         const bool live = flags & kLiveFeatures;
-        if (live && !online::Live())
+        if (live && !online::Live() && !kernel::OnlineProbe())
             return Result(0x80155209);   // X_ONLINE_E_SESSION_NOT_LOGGED_ON
 
         auto* info = GuestPtr<XSessionInfo>(words[5]);
@@ -583,6 +585,13 @@ namespace
             }
         }
         if (host && info && nonce && !live) AdvertiseHosted(s);
+        if (live && kernel::OnlineProbe())
+        {
+            char line[120];
+            std::snprintf(line, sizeof line, "session: %s, flags %X, slots %u+%u, id %s", host ? "hosted" : "joined",
+                          flags, s.publicSlots, s.privateSlots, info ? Hex(info->sessionId, 8).c_str() : "none");
+            kernel::ProbeLog(line);
+        }
         PublishJoinable();
         return {};
     }

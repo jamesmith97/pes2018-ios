@@ -270,4 +270,11 @@ functions = [
     { address = 0x83B17D80, size = 0x8 },
     { address = 0x83B17D88, size = 0x8 },
     { address = 0x83B17D98, size = 0x8 },
+# Virtual functions reached only through a vtable, each starting with its own
+# jump table right after another function's tail jump, so the analysis folded
+# them into it. 82F25DA8 is the Xbox Live session object's per-frame step: with
+# it missing, quick match waited for ever for a session (2026-12-22 log).
+    { address = 0x82F25DA8, size = 0x14C },
+    { address = 0x82ADA4A8, size = 0x68 },
+    { address = 0x82B43ED0, size = 0x2C4 },
 ]
