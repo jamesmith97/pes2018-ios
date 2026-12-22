@@ -412,6 +412,41 @@ GUEST_HOOK(82EFC9B0)
     GUEST_ORIG(82EFC9B0)(ctx, base);
 }
 
+// The search for an opponent, step by step (Online/Quick/QuickProcessStartSearching).
+// First the wait for the relay quality test (state +0x58, 30 s at most, 7 = failed),
+// then OnlineModeTaskQuickMatching (state +0x48: 1 = matching starts at once, 2 = a
+// pause, 4 = the Xbox session is made (*(+0x60), its own state at +0x48), 0xC on =
+// START_MATCHING is sent, 0x1E/0x29/0x2B = giving up). Only the changes are logged.
+namespace
+{
+    void MatchingStep(const char* what, uint32_t before, uint32_t after, uint32_t session)
+    {
+        char line[120];
+        if (session)
+            std::snprintf(line, sizeof line, "matching: %s %u -> %u (session state %u)", what, before, after,
+                          uint32_t(*GuestPtr<be32>(session + 0x48)));
+        else
+            std::snprintf(line, sizeof line, "matching: %s %u -> %u", what, before, after);
+        kernel::ProbeLog(line);
+    }
+}
+
+GUEST_HOOK(8310D358)
+{
+    const uint32_t self = ctx.r3.u32, before = *GuestPtr<be32>(self + 0x58);
+    GUEST_ORIG(8310D358)(ctx, base);
+    const uint32_t after = *GuestPtr<be32>(self + 0x58);
+    if (after != before && kernel::OnlineProbe()) MatchingStep("start search", before, after, 0);
+}
+
+GUEST_HOOK(82EDF140)
+{
+    const uint32_t self = ctx.r3.u32, before = *GuestPtr<be32>(self + 0x48);
+    GUEST_ORIG(82EDF140)(ctx, base);
+    const uint32_t after = *GuestPtr<be32>(self + 0x48);
+    if (after != before && kernel::OnlineProbe()) MatchingStep("quick match", before, after, *GuestPtr<be32>(self + 0x60));
+}
+
 GUEST_HOOK(82DE5008)
 {
     if (kernel::OnlineProbe())
