@@ -1,3 +1,4 @@
+#include "live_settings.h"
 #include "upscaler.h"
 
 #ifndef PES17_HAVE_VULKAN
@@ -91,14 +92,14 @@ namespace
         // PES17_FXAA: edge smoothing on the finished frame. With FSR it takes EASU's place (it
         // draws at the window's size, reading the frame through the linear sampler) and RCAS
         // sharpens after it; alone it draws straight into the image the presenter copies.
-        bool fsr = false, fxaa = false;
+        // Both are asked for frame by frame (Wanted, Record); fxaaReady says its pipeline was made.
+        bool fxaaReady = false;
         VkShaderModule fxaaPs = VK_NULL_HANDLE;
         VkPipelineLayout fxaaLayout = VK_NULL_HANDLE;
         VkPipeline fxaaPipeline = VK_NULL_HANDLE;
         Slot slots[kSlots];
         uint32_t width = 0, height = 0;                  // the size the slots' images were made for
         std::map<VkImage, VkImageView> sourceViews;      // the renderer's present images, viewed once
-        float sharpness = 1.0f;
     } g;
 
     bool Check(VkResult result, const char* what)
@@ -218,16 +219,27 @@ namespace
             ? pipeline : VK_NULL_HANDLE;
     }
 
+    // What this frame is drawn with: the switches the run started with, under the quick
+    // menu's choices (live_settings.h).
+    struct Wanted { bool fsr, fxaa; float stops; };
+    Wanted WantedNow()
+    {
+        static const Wanted started = [] {
+            const char* mode = std::getenv("PES17_UPSCALER");
+            const char* stops = std::getenv("PES17_FSR_SHARPNESS");
+            return Wanted{ mode && std::strcmp(mode, "fsr") == 0, env::Flag("PES17_FXAA"),
+                           stops ? float(std::atof(stops)) : 0.2f };
+        }();
+        Wanted now = started;
+        if (const int v = vk::live::fsr.load(std::memory_order_relaxed); v >= 0) now.fsr = v != 0;
+        if (const int v = vk::live::fxaa.load(std::memory_order_relaxed); v >= 0) now.fxaa = v != 0;
+        if (const float v = vk::live::sharpness.load(std::memory_order_relaxed); v >= 0) now.stops = v;
+        return now;
+    }
+
     bool Setup(VkDevice device)
     {
         g.tried = true;
-        {
-            const char* mode = std::getenv("PES17_UPSCALER");
-            g.fsr = mode && std::strcmp(mode, "fsr") == 0;
-            g.fxaa = env::Flag("PES17_FXAA");
-        }
-        const double stops = std::getenv("PES17_FSR_SHARPNESS") ? std::atof(std::getenv("PES17_FSR_SHARPNESS")) : 0.2;
-        g.sharpness = std::exp2f(-float(stops));          // FsrRcasCon's const0.x
 
         VkSamplerCreateInfo sampler{ VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
         sampler.magFilter = sampler.minFilter = VK_FILTER_LINEAR;
@@ -276,22 +288,16 @@ namespace
         g.easuPipeline = Pipeline(device, g.easuPs, g.easuLayout, g.easuPass);
         g.rcasPipeline = Pipeline(device, g.rcasPs, g.rcasLayout, g.rcasPass);
         if (!g.easuPipeline || !g.rcasPipeline) return false;
-        if (g.fxaa)
-        {
-            g.fxaaPs = Module(device, shaders::fxaa_ps, sizeof(shaders::fxaa_ps));
-            if (g.fxaaPs) g.fxaaLayout = Layout(device, sizeof(Fxaa));
-            // Built against EASU's pass; RCAS's is compatible (one attachment, same format).
-            if (g.fxaaLayout) g.fxaaPipeline = Pipeline(device, g.fxaaPs, g.fxaaLayout, g.easuPass);
-            if (!g.fxaaPipeline)
-            {
-                LOGW("upscaler: FXAA could not be set up; carrying on without it");
-                g.fxaa = false;
-                if (!g.fsr) return false;
-            }
-        }
-        LOGI("upscaler: %s%s%s for the window", g.fxaa ? "FXAA" : "", g.fxaa && g.fsr ? " + " : "",
-             g.fsr ? (g.fxaa ? "FSR 1 RCAS" : "FSR 1 (EASU + RCAS)") : "");
-        if (g.fsr) LOGI("upscaler: RCAS sharpness %.2f stops", stops);
+        // Made whether or not it is on now: the quick menu can turn it on later.
+        g.fxaaPs = Module(device, shaders::fxaa_ps, sizeof(shaders::fxaa_ps));
+        if (g.fxaaPs) g.fxaaLayout = Layout(device, sizeof(Fxaa));
+        // Built against EASU's pass; RCAS's is compatible (one attachment, same format).
+        if (g.fxaaLayout) g.fxaaPipeline = Pipeline(device, g.fxaaPs, g.fxaaLayout, g.easuPass);
+        g.fxaaReady = g.fxaaPipeline != VK_NULL_HANDLE;
+        if (!g.fxaaReady) LOGW("upscaler: FXAA could not be set up; carrying on without it");
+        const Wanted now = WantedNow();
+        LOGI("upscaler: starts with FSR %s, FXAA %s, RCAS sharpness %.2f stops", now.fsr ? "on" : "off",
+             now.fxaa ? "on" : "off", now.stops);
         return true;
     }
 
@@ -406,10 +412,8 @@ bool vk::upscale::Enabled()
 {
     // Off unless asked for, as in the header: the Settings switch sends PES17_UPSCALER=fsr when it is
     // on and leaves it unset when it is off (nativeSetOption unsets an empty value), so unset is off.
-    static const bool wanted = [] {
-        const char* mode = std::getenv("PES17_UPSCALER");
-        return (mode && std::strcmp(mode, "fsr") == 0) || env::Flag("PES17_FXAA");
-    }();
+    const Wanted now = WantedNow();
+    const bool wanted = now.fsr || now.fxaa;
     if (g.tried && !g.ready) return false;
 #ifdef PES17_ANDROID
     // `files/upscaler_on` / `files/upscaler_off`: live, looked at twice a second.
@@ -432,6 +436,9 @@ VkImage vk::upscale::Record(VkDevice device, VkPhysicalDevice physical, VkComman
                             uint32_t width, uint32_t height)
 {
     if (!g.tried) g.ready = Setup(device);
+    const Wanted now = WantedNow();
+    const bool fxaaOn = now.fxaa && g.fxaaReady;
+    if (!now.fsr && now.fxaa && !fxaaOn) return VK_NULL_HANDLE;
     if (!g.ready || slot >= kSlots || !source || !sourceWidth || !sourceHeight || !width || !height) return VK_NULL_HANDLE;
     if (!Resize(device, physical, width, height)) { g.ready = false; return VK_NULL_HANDLE; }
     Slot& s = g.slots[slot];
@@ -456,17 +463,17 @@ VkImage vk::upscale::Record(VkDevice device, VkPhysicalDevice physical, VkComman
 
     const Fxaa fxaa{ { 1.0f / float(sourceWidth), 1.0f / float(sourceHeight) },
                      { 1.0f / float(width), 1.0f / float(height) } };
-    if (g.fxaa && !g.fsr)
+    if (fxaaOn && !now.fsr)
         Draw(commands, g.rcasPass, s.rcas.framebuffer, g.fxaaPipeline, g.fxaaLayout, s.sourceSet, &fxaa, sizeof(fxaa));
     else
     {
         const Easu easu{ { float(sourceWidth) / float(width), float(sourceHeight) / float(height) },
                          { 1.0f / float(sourceWidth), 1.0f / float(sourceHeight) } };
-        if (g.fxaa)
+        if (fxaaOn)
             Draw(commands, g.easuPass, s.easu.framebuffer, g.fxaaPipeline, g.fxaaLayout, s.sourceSet, &fxaa, sizeof(fxaa));
         else
             Draw(commands, g.easuPass, s.easu.framebuffer, g.easuPipeline, g.easuLayout, s.sourceSet, &easu, sizeof(easu));
-        const Rcas rcas{ { 0, 0 }, g.sharpness };
+        const Rcas rcas{ { 0, 0 }, std::exp2f(-now.stops) };   // FsrRcasCon's const0.x
         Draw(commands, g.rcasPass, s.rcas.framebuffer, g.rcasPipeline, g.rcasLayout, s.easuSet, &rcas, sizeof(rcas));
     }
 

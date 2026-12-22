@@ -24,6 +24,7 @@
 #include "../gpu/gpu.h"
 #include "../apu/audio.h"
 #include "../gpu/vulkan/renderer.h"
+#include "../gpu/vulkan/live_settings.h"
 #include "../install/install.h"
 #include "../../launcher/disc.h"
 #include "../install/crypto.h"
@@ -473,6 +474,9 @@ namespace
     // Set without overwriting, before perf.cpp's defaults (which also do not
     // overwrite) -- and Documents/env_override, which does overwrite, still
     // has the last word for testing.
+    // The app was signed without increased-memory-limit (set below): 720p is the most it gets.
+    bool g_memoryLocked = false;
+
     void ApplyUserSettings()
     {
         NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
@@ -529,6 +533,7 @@ namespace
         const uint32_t launchTotalMB = android::perf::TotalMemoryMB();
         const bool lockedMemory = launchAllowedMB < 3500 && launchTotalMB > 0 &&
                                   launchAllowedMB * 100u < launchTotalMB * 68u;
+        g_memoryLocked = lockedMemory;
         if (lockedMemory)
         {
             if (![resolution isEqualToString:@"native"] && ![resolution isEqualToString:@"performance"])
@@ -1351,6 +1356,7 @@ static CGFloat PESHudDesignHeight() {
 @implementation PESQuickBall {
     UILabel* _face;
     UIView* _panel;
+    __weak UISegmentedControl* _sharpness;   // on the picture page; greyed out without FSR
     CGPoint _grabOffset;
     BOOL _dragged;
 }
@@ -1452,6 +1458,15 @@ static CGFloat PESHudDesignHeight() {
     title.frame = CGRectMake(pad, 10, W - pad * 2, 20);
     [p addSubview:title];
 
+    UIButton* picture = [UIButton buttonWithType:UIButtonTypeSystem];
+    [picture setTitle:PESTr(@"🎨 ภาพ ›") forState:UIControlStateNormal];
+    [picture setTitleColor:PESLime() forState:UIControlStateNormal];
+    picture.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightBold];
+    picture.contentHorizontalAlignment = UIControlContentHorizontalAlignmentRight;
+    picture.frame = CGRectMake(W - pad - 110, 4, 110, 32);
+    [picture addTarget:self action:@selector(showPicturePanel) forControlEvents:UIControlEventTouchUpInside];
+    [p addSubview:picture];
+
     // HUD on/off
     UILabel* hudL = [self caption:PESTr(@"แสดง HUD")];
     hudL.frame = CGRectMake(pad, 40, 120, 26);
@@ -1516,15 +1531,172 @@ static CGFloat PESHudDesignHeight() {
     s3.frame = CGRectMake(pad, 266, W - pad * 2, 24);
     [p addSubview:s3];
 
-    // Place the panel beside the ball, clamped to the parent.
+    [self placePanel:p];
+}
+
+// Beside the ball, clamped to the parent.
+- (void)placePanel:(UIView*)p {
+    UIView* parent = self.superview;
+    const CGFloat W = p.bounds.size.width, H = p.bounds.size.height;
     CGFloat px = self.frame.origin.x + self.frame.size.width + 8;
     if (px + W > parent.bounds.size.width) px = self.frame.origin.x - W - 8;
     if (px < 8) px = 8;
     CGFloat py = self.center.y - H * 0.5;
-    py = std::clamp<CGFloat>(py, 8, parent.bounds.size.height - H - 8);
+    py = std::max<CGFloat>(8, std::min<CGFloat>(py, parent.bounds.size.height - H - 8));
     p.frame = CGRectMake(px, py, W, H);
     [parent addSubview:p];
     _panel = p;
+}
+
+// ---- the picture page of the quick menu ----
+// The settings that can change while the game draws (gpu/vulkan/live_settings.h). They are
+// the launcher's own keys and values, so both pages always say the same.
+- (NSArray<NSString*>*)resolutionValues {
+    NSMutableArray<NSString*>* values = [@[@"performance", @"native", @"sharp"] mutableCopy];
+    if (!g_memoryLocked) {
+        [values addObject:@"ss125"];
+        // 1080p needs the compressed textures, which are chosen when the game starts.
+        if (std::getenv("PES17_BC_ASTC")) [values addObject:@"fsr1080"];
+    }
+    return values;
+}
+
+- (NSString*)liveResolution {
+    NSString* now = [NSUserDefaults.standardUserDefaults stringForKey:@"resolution"] ?: @"native";
+    return [[self resolutionValues] containsObject:now] ? now : @"native";
+}
+
+- (UISegmentedControl*)segments:(NSArray<NSString*>*)titles selected:(NSUInteger)index action:(SEL)sel {
+    UISegmentedControl* s = [[UISegmentedControl alloc] initWithItems:titles];
+    s.selectedSegmentIndex = index < titles.count ? (NSInteger)index : UISegmentedControlNoSegment;
+    s.selectedSegmentTintColor = PESLime();
+    s.backgroundColor = [UIColor colorWithWhite:1 alpha:0.10];
+    UIFont* font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
+    [s setTitleTextAttributes:@{ NSFontAttributeName: font, NSForegroundColorAttributeName: UIColor.whiteColor }
+                     forState:UIControlStateNormal];
+    [s setTitleTextAttributes:@{ NSFontAttributeName: font, NSForegroundColorAttributeName: UIColor.blackColor }
+                     forState:UIControlStateSelected];
+    [s addTarget:self action:sel forControlEvents:UIControlEventValueChanged];
+    return s;
+}
+
+- (void)showPicturePanel {
+    [self hidePanel];
+    if (!self.superview) return;
+    NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
+    const CGFloat W = 330, H = 290, pad = 14;
+    UIView* p = [[UIView alloc] initWithFrame:CGRectMake(0, 0, W, H)];
+    p.backgroundColor = [PESThemeBG() colorWithAlphaComponent:0.96];
+    p.layer.cornerRadius = 16;
+    p.layer.borderWidth = 1;
+    p.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.16].CGColor;
+
+    UIButton* back = [UIButton buttonWithType:UIButtonTypeSystem];
+    [back setTitle:PESTr(@"‹ เมนูด่วน") forState:UIControlStateNormal];
+    [back setTitleColor:PESLime() forState:UIControlStateNormal];
+    back.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightBold];
+    back.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+    back.frame = CGRectMake(pad, 4, 130, 32);
+    [back addTarget:self action:@selector(backToMenu) forControlEvents:UIControlEventTouchUpInside];
+    [p addSubview:back];
+
+    __block CGFloat y = 40;
+    UILabel* (^label)(NSString*) = ^UILabel*(NSString* text) {
+        UILabel* l = [self caption:text];
+        l.frame = CGRectMake(pad, y, W - pad * 2, 18);
+        [p addSubview:l];
+        return l;
+    };
+    void (^place)(UISegmentedControl*) = ^(UISegmentedControl* s) {
+        s.frame = CGRectMake(pad, y + 20, W - pad * 2, 30);
+        [p addSubview:s];
+    };
+
+    label(PESTr(@"ความละเอียด"));
+    NSArray<NSString*>* values = [self resolutionValues];
+    NSDictionary<NSString*, NSString*>* names = @{ @"performance": @"540p", @"native": @"720p", @"sharp": @"720p+",
+                                                 @"ss125": @"900p+", @"fsr1080": @"1080p+" };
+    NSMutableArray<NSString*>* titles = [NSMutableArray array];
+    for (NSString* v in values) [titles addObject:names[v]];
+    NSString* resolution = [self liveResolution];
+    place([self segments:titles selected:[values indexOfObject:resolution] action:@selector(resolutionChanged:)]);
+
+    y += 58;
+    label(PESTr(@"ผู้ชมในสนาม"));
+    id crowd = [d objectForKey:@"crowd"];
+    const NSUInteger crowdIndex = [crowd isEqual:@"reduced"] ? 1 : [d boolForKey:@"crowd"] ? 0 : 2;
+    place([self segments:@[PESTr(@"เต็ม"), PESTr(@"ครึ่งเดียว"), PESTr(@"ปิด")] selected:crowdIndex action:@selector(crowdChanged:)]);
+
+    y += 58;
+    label(PESTr(@"ความคมชัด FSR (เฉพาะโหมดที่มี +)"));
+    NSString* sharp = [d stringForKey:@"fsr_sharpness"] ?: @"0.2";
+    UISegmentedControl* sharpness = [self segments:@[PESTr(@"นุ่ม"), PESTr(@"ปานกลาง"), PESTr(@"คม"), PESTr(@"คมสูงสุด")]
+                                          selected:[@[@"0.8", @"0.4", @"0.2", @"0"] indexOfObject:sharp]
+                                            action:@selector(sharpnessChanged:)];
+    sharpness.enabled = ![resolution isEqualToString:@"native"] && ![resolution isEqualToString:@"performance"];
+    place(sharpness);
+    _sharpness = sharpness;
+
+    y += 60;
+    UILabel* fxaaL = label(PESTr(@"FXAA ลบขอบหยัก"));
+    fxaaL.frame = CGRectMake(pad, y, 200, 26);
+    UISwitch* fxaa = [[UISwitch alloc] init];
+    fxaa.on = [d boolForKey:@"fxaa"];
+    fxaa.onTintColor = PESLime();
+    fxaa.transform = CGAffineTransformMakeScale(0.82, 0.82);
+    fxaa.frame = CGRectMake(W - pad - 52, y - 2, 52, 30);
+    [fxaa addTarget:self action:@selector(fxaaChanged:) forControlEvents:UIControlEventValueChanged];
+    [p addSubview:fxaa];
+
+    y += 32;
+    UILabel* hint = label(PESTr(@"ความละเอียดเปลี่ยนเมื่อภาพสนามขึ้น · เงาและ AA ตั้งนอกเกม"));
+    hint.font = [UIFont systemFontOfSize:11];
+    hint.textColor = [UIColor colorWithWhite:1 alpha:0.6];
+    hint.adjustsFontSizeToFitWidth = YES;
+
+    [self placePanel:p];
+}
+
+- (void)backToMenu { [self hidePanel]; [self showPanel]; }
+
+- (void)keepPicture:(id)value forKey:(NSString*)key {
+    NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
+    [d setObject:value forKey:key];
+    if (![key isEqualToString:@"fsr_sharpness"]) [d setObject:@"custom" forKey:@"quality_preset"];
+}
+
+- (void)resolutionChanged:(UISegmentedControl*)s {
+    NSArray<NSString*>* values = [self resolutionValues];
+    if (s.selectedSegmentIndex < 0 || (NSUInteger)s.selectedSegmentIndex >= values.count) return;
+    NSString* value = values[(NSUInteger)s.selectedSegmentIndex];
+    [self keepPicture:value forKey:@"resolution"];
+    const int sixteenths = [value isEqualToString:@"performance"] ? 12 : [value isEqualToString:@"ss125"] ? 20
+                         : [value isEqualToString:@"fsr1080"] ? 24 : 16;
+    const bool fsr = ![value isEqualToString:@"performance"] && ![value isEqualToString:@"native"];
+    vk::live::fsr = fsr ? 1 : 0;
+    vk::live::sceneSixteenths = sixteenths;
+    _sharpness.enabled = fsr;
+    LOGI("ios: quick menu: resolution %s", value.UTF8String);
+}
+
+- (void)crowdChanged:(UISegmentedControl*)s {
+    const NSInteger i = s.selectedSegmentIndex;
+    [self keepPicture:i == 0 ? (id)@YES : i == 1 ? (id)@"reduced" : (id)@NO forKey:@"crowd"];
+    vk::live::crowd = i == 0 ? vk::live::kCrowdFull : i == 1 ? vk::live::kCrowdReduced : vk::live::kCrowdOff;
+    LOGI("ios: quick menu: crowd %d", int(i));
+}
+
+- (void)sharpnessChanged:(UISegmentedControl*)s {
+    NSArray<NSString*>* values = @[@"0.8", @"0.4", @"0.2", @"0"];
+    if (s.selectedSegmentIndex < 0 || (NSUInteger)s.selectedSegmentIndex >= values.count) return;
+    NSString* value = values[(NSUInteger)s.selectedSegmentIndex];
+    [self keepPicture:value forKey:@"fsr_sharpness"];
+    vk::live::sharpness = value.floatValue;
+}
+
+- (void)fxaaChanged:(UISwitch*)sw {
+    [self keepPicture:@(sw.on) forKey:@"fxaa"];
+    vk::live::fxaa = sw.on ? 1 : 0;
 }
 
 - (void)hudChanged:(UISwitch*)sw {

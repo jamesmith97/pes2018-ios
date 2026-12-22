@@ -1,5 +1,6 @@
 // A draw: the render target and pass it goes into, its constants and
 // textures, the fixed-function state, and the command itself.
+#include "live_settings.h"
 #include "renderer_state.h"
 #include "../../diagnostics.h"
 #include "texture_cache.h"
@@ -44,8 +45,9 @@ namespace vk::renderer::detail
     static bool g_crowdFlipped = false;
     bool CrowdOff()
     {
-        static const bool base = env::Flag("PES17_NO_CROWD");
-        return base != g_crowdFlipped;
+        static const bool started = env::Flag("PES17_NO_CROWD");
+        const int now = live::crowd.load(std::memory_order_relaxed);
+        return (now < 0 ? started : now == live::kCrowdOff) != g_crowdFlipped;
     }
     void FlipCrowdEvery()
     {
@@ -1095,7 +1097,9 @@ void vk::renderer::Draw(const gpu::RegisterFile& r, const DrawCall& call)
         // spectator billboards become empty triangles. The choice hashes the quad's number, so
         // both G-buffer passes (same quads, same order) keep the same people and the gaps are
         // scattered rather than whole stands.
-        static const bool crowdReduced = env::Flag("PES17_CROWD_REDUCED");
+        static const bool startedReduced = env::Flag("PES17_CROWD_REDUCED");
+        const int crowdNow = live::crowd.load(std::memory_order_relaxed);
+        const bool crowdReduced = crowdNow < 0 ? startedReduced : crowdNow == live::kCrowdReduced;
         const bool thinCrowd = crowdReduced &&
             ((call.pixelHash >> 40) == 0xB4BBEAull || (call.pixelHash >> 40) == 0x70F64Aull);
         static thread_local std::vector<uint32_t> wide;

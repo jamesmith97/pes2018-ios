@@ -1,5 +1,6 @@
 // EDRAM surfaces as Vulkan images: making them, reading them back, the
 // rendering instances they are drawn in, and clearing them.
+#include "live_settings.h"
 #include "renderer_state.h"
 #include "../../log.h"
 
@@ -534,8 +535,13 @@ namespace vk::renderer::detail
 
     void ApplySceneScale()
     {
-        if (!g.dynamicScale) return;
-        const float wanted = float(g.dynScale.Current()) / 16.0f;
+        // The player picked another resolution in the quick menu: it is the controller's
+        // new ceiling when a rule is on (floors as in Initialise), and the scale itself when not.
+        const int asked = g.scale == 1 ? live::sceneSixteenths.exchange(0) : 0;
+        if (asked && g.dynamicScale)
+            g.dynScale.Configure(asked, asked >= 16 ? 12 : 8, g.dynScale.Budget());
+        if (!asked && !g.dynamicScale) return;
+        const float wanted = float(g.dynamicScale ? g.dynScale.Current() : asked) / 16.0f;
         if (wanted == g.sceneScale) return;
         const float was = g.sceneScale;
 
