@@ -29,6 +29,8 @@
 #include <deque>
 #include <map>
 #include <set>
+#include <string>
+#include <tuple>
 #include "gate_server.h"
 #include <mutex>
 #include <random>
@@ -91,6 +93,9 @@ namespace
         socket_t host = socket_t(INVALID_SOCKET);
         uint16_t port = 0;   // the title's, as it bound it; 0 until then
         bool bound = false;
+        bool datagram = false;
+        uint32_t peer = 0;      // where a connected datagram socket sends, 0 for none
+        uint16_t peerPort = 0;
     };
     std::mutex g_socketLock;
     std::map<uint32_t, Socket> g_sockets;
@@ -164,6 +169,15 @@ namespace
     static_assert(sizeof(XNADDR) == 36, "XNADDR is 36 bytes on the console");
 
     constexpr uint32_t kLoopback = 0x7F000001;
+
+    // This machine's address inside its own XNADDR while a service carries its
+    // sockets: every phone would otherwise say 127.0.0.1, the same as its opponent.
+    // 11.x, apart from the stand-ins (10.x) that name the others.
+    uint32_t OwnAddress()
+    {
+        auto* service = online::Get();
+        return service ? 0x0B000000 | (uint32_t(service->LocalId()) & 0x00FFFFFF) | 1 : kLoopback;
+    }
     constexpr uint32_t kBroadcast = 0xFFFFFFFF;
 
     // A peer's id, in the part of the XNADDR the console fills in from Xbox
@@ -239,6 +253,26 @@ namespace
     ToSelf g_toSelf;
     constexpr size_t kSelfQueued = 512;
 
+    // The first few datagrams each way of every pair of ports, for the log.
+    void NoteDatagram(const char* what, uint32_t address, uint16_t from, uint16_t to, const void* bytes, size_t size)
+    {
+        if (!kernel::OnlineProbe()) return;
+        static std::mutex lock;
+        static std::map<std::tuple<std::string, uint32_t, uint16_t, uint16_t>, uint32_t> seen;
+        uint32_t nth;
+        {
+            std::lock_guard g(lock);
+            nth = ++seen[{ what, address, from, to }];
+        }
+        if (nth > 6 && nth % 5000) return;
+        char line[240];
+        int n = std::snprintf(line, sizeof line, "udp %s %u.%u.%u.%u %u->%u #%u, %zu bytes:", what, address >> 24,
+                              (address >> 16) & 255, (address >> 8) & 255, address & 255, from, to, nth, size);
+        for (size_t i = 0; i < size && i < 40; i++)
+            n += std::snprintf(line + n, sizeof line - size_t(n), " %02x", static_cast<const uint8_t*>(bytes)[i]);
+        kernel::ProbeLog(line);
+    }
+
     bool PeerAt(uint32_t address, uint64_t& id)
     {
         std::lock_guard g(g_peers.lock);
@@ -265,7 +299,16 @@ void kernel::TitleXnAddr(void* out36)
     addr->inaOnline = 0;
     addr->abEnet[0] = 0x00; addr->abEnet[1] = 0x22; addr->abEnet[2] = 0x48;
     addr->abEnet[3] = 0x01; addr->abEnet[4] = 0x02; addr->abEnet[5] = 0x03;
-    if (auto* service = online::Get()) WritePeer(*addr, service->LocalId());
+    if (auto* service = online::Get())
+    {
+        WritePeer(*addr, service->LocalId());
+        addr->ina = OwnAddress();
+        if (kernel::OnlineProbe())
+        {
+            addr->inaOnline = OwnAddress();
+            addr->wPortOnline = 3074;
+        }
+    }
 }
 
 // Signed in to Live, the address says so: the title's party refuses to add a
@@ -357,7 +400,12 @@ PPC_FUNC(__imp__NetDll_XNetXnAddrToInAddr)
     const auto* addr = GuestPtr<XNADDR>(ctx.r4.u32);
     auto* out = GuestPtr<be32>(ctx.r6.u32);
     uint64_t id;
-    if (!service || !addr || !out || !ReadPeer(*addr, id)) { ctx.r3.u64 = X_WSAENETDOWN; return; }
+    if (!service || !addr || !out || !ReadPeer(*addr, id))
+    {
+        kernel::ProbeLog("XNetXnAddrToInAddr: an address without a number of ours");
+        ctx.r3.u64 = X_WSAENETDOWN;
+        return;
+    }
     const uint32_t address = id == service->LocalId() ? kLoopback : StandIn(id);
     if (const auto* kid = GuestPtr<uint8_t>(ctx.r5.u32))
     {
@@ -366,6 +414,9 @@ PPC_FUNC(__imp__NetDll_XNetXnAddrToInAddr)
     }
     *out = address;
     ctx.r3.u64 = 0;
+    char line[96];
+    std::snprintf(line, sizeof line, "XNetXnAddrToInAddr: %s is %08x", address == kLoopback ? "this phone" : "the other", address);
+    kernel::ProbeLog(line);
 }
 
 // (xnet, IN_ADDR, XNADDR* out, XNKID* out). Who a datagram came from.
@@ -423,10 +474,56 @@ PPC_FUNC(__imp__NetDll_XNetXnAddrToMachineId) { ctx.r3.u64 = X_WSAENETDOWN; }
 // (xnet, flags, event, XNQOS** out). Signed in to Live, the title measures its
 // line to Live's own service once it is told the connection is up; there is no
 // such service, and nothing here stands between the players, so the answer is
-// one probe, complete, with a short round trip and a wide line.
+// one probe, complete, with a short round trip and a wide line. Its opponents
+// (XNetQosLookup) get the same.
 //
 // XNQOS { cxnqos, cxnqosPending, XNQOSINFO[1] }; XNQOSINFO { bFlags, bReserved,
 // cProbesXmit, cProbesRecv, cbData, pbData, wRttMin, wRttMed, dwUpBps, dwDnBps }.
+namespace
+{
+    // An answer for `count` lines, or 0 when the guest has no memory left.
+    uint32_t GoodQos(uint32_t count, uint32_t event)
+    {
+        const uint32_t size = 8 + 24 * count;
+        const uint32_t qos = kernel::AllocateGuest(size, 16);
+        if (!qos) return 0;
+        auto* p = GuestPtr<uint8_t>(qos);
+        std::memset(p, 0, size);
+        *reinterpret_cast<be32*>(p + 0) = count;                 // cxnqos
+        for (uint32_t i = 0; i < count; i++)
+        {
+            uint8_t* info = p + 8 + 24 * i;
+            info[0] = 0x01 | 0x02 | 0x10;                        // COMPLETE | TARGETCONTACTED | PARTIALCOMPLETE
+            *reinterpret_cast<be16*>(info + 2) = 1;              // probes sent
+            *reinterpret_cast<be16*>(info + 4) = 1;              // and answered
+            *reinterpret_cast<be16*>(info + 12) = 10;            // ms
+            *reinterpret_cast<be16*>(info + 14) = 10;
+            *reinterpret_cast<be32*>(info + 16) = 100000000;     // bits a second, up
+            *reinterpret_cast<be32*>(info + 20) = 100000000;     // and down
+        }
+        if (event)
+            if (auto signal = kernel::LookupHandleAs<kernel::Event>(event)) signal->Set();
+        return qos;
+    }
+}
+
+// (xnet, count, XNADDR**, XNKID**, XNKEY**, servers, IN_ADDR*, serviceIds; on the
+// stack: probes, bits a second, flags, event, XNQOS** out).
+PPC_FUNC(__imp__NetDll_XNetQosLookup)
+{
+    const auto* stack = GuestPtr<uint8_t>(ctx.r1.u32 + 0x54);   // 8 bytes an argument
+    const uint32_t count = ctx.r4.u32 + ctx.r8.u32;
+    const uint32_t event = *reinterpret_cast<const be32*>(stack + 3 * 8);
+    auto* out = GuestPtr<be32>(*reinterpret_cast<const be32*>(stack + 4 * 8));
+    char line[96];
+    std::snprintf(line, sizeof line, "XNetQosLookup of %u, event %08x", count, event);
+    kernel::ProbeLog(line);
+    const uint32_t qos = out && count && count <= 64 && online::Get() ? GoodQos(count, event) : 0;
+    if (!qos) { ctx.r3.u64 = X_WSAENETDOWN; return; }
+    *out = qos;
+    ctx.r3.u64 = 0;
+}
+
 PPC_FUNC(__imp__NetDll_XNetQosServiceLookup)
 {
     auto* out = GuestPtr<be32>(ctx.r6.u32);
@@ -436,23 +533,9 @@ PPC_FUNC(__imp__NetDll_XNetQosServiceLookup)
         kernel::ProbeLog(line);
     }
     if (!(online::Live() || kernel::OnlineProbe()) || !out) { ctx.r3.u64 = X_WSAENETDOWN; return; }
-    constexpr uint32_t kSize = 8 + 24;
-    const uint32_t qos = kernel::AllocateGuest(kSize, 16);
+    const uint32_t qos = GoodQos(1, ctx.r5.u32);
     if (!qos) { ctx.r3.u64 = X_WSAENETDOWN; return; }
-    auto* p = GuestPtr<uint8_t>(qos);
-    std::memset(p, 0, kSize);
-    *reinterpret_cast<be32*>(p + 0) = 1;                 // cxnqos
-    uint8_t* info = p + 8;
-    info[0] = 0x01 | 0x02 | 0x10;                        // COMPLETE | TARGETCONTACTED | PARTIALCOMPLETE
-    *reinterpret_cast<be16*>(info + 2) = 1;              // probes sent
-    *reinterpret_cast<be16*>(info + 4) = 1;              // and answered
-    *reinterpret_cast<be16*>(info + 12) = 10;            // ms
-    *reinterpret_cast<be16*>(info + 14) = 10;
-    *reinterpret_cast<be32*>(info + 16) = 100000000;     // bits a second, up
-    *reinterpret_cast<be32*>(info + 20) = 100000000;     // and down
     *out = qos;
-    if (const uint32_t event = ctx.r5.u32)
-        if (auto signal = kernel::LookupHandleAs<kernel::Event>(event)) signal->Set();
     ctx.r3.u64 = 0;
 }
 
@@ -470,12 +553,14 @@ PPC_FUNC(__imp__NetDll_XNetQosListen)         { ctx.r3.u64 = 0; }
 // it, and refuses to start if that fails.
 PPC_FUNC(__imp__NetDll_socket)
 {
-    socket_t s = ::socket(AF_INET, ctx.r5.u32 == 1 ? SOCK_STREAM : SOCK_DGRAM, 0);
+    const bool stream = ctx.r5.u32 == 1;
+    socket_t s = ::socket(AF_INET, stream ? SOCK_STREAM : SOCK_DGRAM, 0);
     if (s == socket_t(INVALID_SOCKET)) { t_lastError = LastHostError(); ctx.r3.u64 = uint32_t(-1); return; }
 
     std::lock_guard g(g_socketLock);
     uint32_t handle = g_nextSocket++;
     g_sockets[handle] = Socket{ s };
+    g_sockets[handle].datagram = !stream;
     ctx.r3.u64 = handle;
 }
 
@@ -485,6 +570,51 @@ PPC_FUNC(__imp__NetDll_closesocket)
     auto it = g_sockets.find(ctx.r4.u32);
     if (it != g_sockets.end()) { PES17_CLOSESOCKET(it->second.host); g_sockets.erase(it); }
     gate::Closed(ctx.r4.u32);
+    ctx.r3.u64 = 0;
+}
+
+namespace
+{
+    // Probe sockets "connected" to a stand-in title server.
+    std::mutex g_probeLock;
+    std::set<uint32_t> g_probeSockets;
+    void ProbeConnected(uint32_t socket) { std::lock_guard g(g_probeLock); g_probeSockets.insert(socket); }
+    bool IsProbeSocket(uint32_t socket) { std::lock_guard g(g_probeLock); return g_probeSockets.count(socket) != 0; }
+}
+
+// A port for a socket that asked for none, with the service carrying them.
+// Called with g_socketLock held.
+namespace
+{
+    uint16_t FreePort()
+    {
+        static uint16_t next = 49152;
+        const uint16_t port = next;
+        next = next == 65535 ? 49152 : uint16_t(next + 1);
+        return port;
+    }
+}
+
+// (socket, address, length*): the title asks which port it got.
+PPC_FUNC(__imp__NetDll_getsockname)
+{
+    const Socket socket = FindSocket(ctx.r4.u32);
+    if (socket.host == socket_t(INVALID_SOCKET)) { t_lastError = 10038; ctx.r3.u64 = uint32_t(-1); return; }
+    sockaddr_in name{};
+    name.sin_family = AF_INET;
+    if (online::Get() || IsProbeSocket(ctx.r4.u32))
+    {
+        name.sin_addr.s_addr = htonl(OwnAddress());
+        name.sin_port = htons(socket.port);
+    }
+    else
+    {
+        socklen_t length = sizeof name;
+        if (::getsockname(socket.host, reinterpret_cast<sockaddr*>(&name), &length) != 0)
+        { t_lastError = LastHostError(); ctx.r3.u64 = uint32_t(-1); return; }
+    }
+    WriteSockAddr(ctx.r5.u32, name);
+    if (auto* length = GuestPtr<be32>(ctx.r6.u32)) *length = 16;
     ctx.r3.u64 = 0;
 }
 
@@ -512,19 +642,18 @@ PPC_FUNC(__imp__NetDll_bind)
     }
     {
         std::lock_guard g(g_socketLock);
-        g_sockets[ctx.r4.u32].port = ntohs(UnshiftPort(addr.sin_port));
-        g_sockets[ctx.r4.u32].bound = bound;
+        Socket& socket = g_sockets[ctx.r4.u32];
+        socket.port = ntohs(UnshiftPort(addr.sin_port));
+        if (!socket.port && online::Get()) socket.port = FreePort();
+        socket.bound = bound;
+        if (socket.datagram && kernel::OnlineProbe())
+        {
+            char line[64];
+            std::snprintf(line, sizeof line, "udp socket %u on port %u", ctx.r4.u32, socket.port);
+            kernel::ProbeLog(line);
+        }
     }
     ctx.r3.u64 = 0;
-}
-
-namespace
-{
-    // Probe sockets "connected" to a stand-in title server.
-    std::mutex g_probeLock;
-    std::set<uint32_t> g_probeSockets;
-    void ProbeConnected(uint32_t socket) { std::lock_guard g(g_probeLock); g_probeSockets.insert(socket); }
-    bool IsProbeSocket(uint32_t socket) { std::lock_guard g(g_probeLock); return g_probeSockets.count(socket) != 0; }
 }
 
 PPC_FUNC(__imp__NetDll_connect)
@@ -544,7 +673,16 @@ PPC_FUNC(__imp__NetDll_connect)
             // A probe stand-in title server (10.126.x.x): the connection
             // "succeeds" with nobody behind it, so the title goes on to send
             // its first message, which NetDll_send logs.
-            if ((ip >> 16) == 0x0A7E) { ProbeConnected(ctx.r4.u32); gate::Connected(ctx.r4.u32); ctx.r3.u64 = 0; return; }
+            if ((ip >> 16) == 0x0A7E && !FindSocket(ctx.r4.u32).datagram) { ProbeConnected(ctx.r4.u32); gate::Connected(ctx.r4.u32); ctx.r3.u64 = 0; return; }
+            // A datagram socket only notes where it sends from now on.
+            std::lock_guard g(g_socketLock);
+            if (auto it = g_sockets.find(ctx.r4.u32); online::Get() && it != g_sockets.end() && it->second.datagram)
+            {
+                it->second.peer = ip;
+                it->second.peerPort = ntohs(UnshiftPort(addr.sin_port));
+                ctx.r3.u64 = 0;
+                return;
+            }
             t_lastError = 10061; ctx.r3.u64 = uint32_t(-1); return;   // refused: no servers
         }
     }
@@ -582,6 +720,86 @@ PPC_FUNC(__imp__NetDll_setsockopt)
     ctx.r3.u64 = 0;
 }
 
+// The title's datagrams with a service carrying its sockets.
+namespace
+{
+    // Like UDP, a datagram that could not go is lost, not an error.
+    void SendDatagram(uint32_t handle, uint32_t to, uint16_t port, const char* buffer, uint32_t size)
+    {
+        auto* service = online::Get();
+        uint16_t from;
+        {
+            std::lock_guard g(g_socketLock);
+            auto it = g_sockets.find(handle);
+            if (it == g_sockets.end()) return;
+            if (!it->second.port) { it->second.port = FreePort(); it->second.bound = true; }
+            from = it->second.port;
+        }
+        uint64_t peer;
+        if (to == kBroadcast)
+        {
+            service->Broadcast(from, port, buffer, size);
+            Trace("broadcast", 0, from, port, buffer, size);
+            NoteDatagram("broadcast", to, from, port, buffer, size);
+        }
+        else if (PeerAt(to, peer))
+        {
+            service->Send(peer, from, port, buffer, size);
+            Trace("send", peer, from, port, buffer, size);
+            NoteDatagram("to", to, from, port, buffer, size);
+        }
+        else if (to == kLoopback || to == OwnAddress())
+        {
+            online::Datagram datagram;
+            datagram.fromPort = from;
+            datagram.toPort = port;
+            datagram.bytes.assign(buffer, buffer + size);
+            std::lock_guard g(g_toSelf.lock);
+            auto& queue = g_toSelf.waiting[port];
+            if (queue.size() < kSelfQueued) queue.push_back(std::move(datagram));
+        }
+        else
+        {
+            Trace("dropped, no such peer", 0, from, port, buffer, size);
+            NoteDatagram("to nobody", to, from, port, buffer, size);
+        }
+    }
+
+    // The next one that arrived for a port of the title's; `self` when it was its own.
+    bool NextDatagram(uint16_t port, online::Datagram& datagram, bool& self)
+    {
+        {
+            std::lock_guard g(g_toSelf.lock);
+            auto it = g_toSelf.waiting.find(port);
+            if (it != g_toSelf.waiting.end() && !it->second.empty())
+            {
+                datagram = std::move(it->second.front());
+                it->second.pop_front();
+                self = true;
+                return true;
+            }
+        }
+        if (!port || !online::Get()->Receive(port, datagram)) return false;
+        Trace("receive", datagram.from, datagram.fromPort, datagram.toPort, datagram.bytes.data(), datagram.bytes.size());
+        NoteDatagram("from", StandIn(datagram.from), datagram.fromPort, datagram.toPort, datagram.bytes.data(),
+                     datagram.bytes.size());
+        return true;
+    }
+
+    // Whether NextDatagram has one for this socket.
+    bool DatagramWaiting(uint32_t handle)
+    {
+        const Socket socket = FindSocket(handle);
+        if (!socket.datagram || !socket.port || !online::Get()) return false;
+        {
+            std::lock_guard g(g_toSelf.lock);
+            auto it = g_toSelf.waiting.find(socket.port);
+            if (it != g_toSelf.waiting.end() && !it->second.empty()) return true;
+        }
+        return online::Get()->Waiting(socket.port);
+    }
+}
+
 // (socket, buffer, length, flags, to, toLength)
 PPC_FUNC(__imp__NetDll_sendto)
 {
@@ -597,34 +815,9 @@ PPC_FUNC(__imp__NetDll_sendto)
         ctx.r3.u64 = ctx.r6.u32;
         return;
     }
-    if (auto* service = online::Get())
+    if (online::Get())
     {
-        const uint32_t to = ntohl(addr.sin_addr.s_addr);
-        const uint16_t port = ntohs(UnshiftPort(addr.sin_port));
-        // Like UDP, a datagram that could not go is lost, not an error.
-        uint64_t peer;
-        if (to == kBroadcast)
-        {
-            service->Broadcast(socket.port, port, buffer, ctx.r6.u32);
-            Trace("broadcast", 0, socket.port, port, buffer, ctx.r6.u32);
-        }
-        else if (PeerAt(to, peer))
-        {
-            service->Send(peer, socket.port, port, buffer, ctx.r6.u32);
-            Trace("send", peer, socket.port, port, buffer, ctx.r6.u32);
-        }
-        else if (to == kLoopback)
-        {
-            online::Datagram datagram;
-            datagram.fromPort = socket.port;
-            datagram.toPort = port;
-            datagram.bytes.assign(buffer, buffer + ctx.r6.u32);
-            std::lock_guard g(g_toSelf.lock);
-            auto& queue = g_toSelf.waiting[port];
-            if (queue.size() < kSelfQueued) queue.push_back(std::move(datagram));
-        }
-        else
-            Trace("dropped, no such peer", 0, socket.port, port, buffer, ctx.r6.u32);
+        SendDatagram(ctx.r4.u32, ntohl(addr.sin_addr.s_addr), ntohs(UnshiftPort(addr.sin_port)), buffer, ctx.r6.u32);
         ctx.r3.u64 = ctx.r6.u32;
         return;
     }
@@ -647,30 +840,16 @@ PPC_FUNC(__imp__NetDll_recvfrom)
         return;
     }
 
-    if (auto* service = online::Get())
+    if (online::Get())
     {
-        const uint16_t port = FindSocket(ctx.r4.u32).port;
         online::Datagram datagram;
         bool self = false;
-        {
-            std::lock_guard g(g_toSelf.lock);
-            auto it = g_toSelf.waiting.find(port);
-            if (it != g_toSelf.waiting.end() && !it->second.empty())
-            {
-                datagram = std::move(it->second.front());
-                it->second.pop_front();
-                self = true;
-            }
-        }
-        if (!self && !(port && service->Receive(port, datagram)))
+        if (!NextDatagram(socket.port, datagram, self))
         {
             t_lastError = 10035;   // WSAEWOULDBLOCK: the title's sockets never block
             ctx.r3.u64 = uint32_t(-1);
             return;
         }
-        if (!self)
-            Trace("receive", datagram.from, datagram.fromPort, datagram.toPort,
-                  datagram.bytes.data(), datagram.bytes.size());
         const uint32_t got = std::min<uint32_t>(uint32_t(datagram.bytes.size()), ctx.r6.u32);
         std::memcpy(GuestPtr<char>(ctx.r5.u32), datagram.bytes.data(), got);
         if (ctx.r8.u32)
@@ -722,6 +901,12 @@ PPC_FUNC(__imp__NetDll_inet_addr)
 PPC_FUNC(__imp__NetDll_send)
 {
     const uint32_t socket = ctx.r4.u32, buffer = ctx.r5.u32, length = ctx.r6.u32;
+    if (const Socket datagrams = FindSocket(socket); datagrams.peer && online::Get())
+    {
+        if (const char* p = GuestPtr<const char>(buffer)) SendDatagram(socket, datagrams.peer, datagrams.peerPort, p, length);
+        ctx.r3.u64 = length;
+        return;
+    }
     if (!kernel::OnlineProbe() || !IsProbeSocket(socket)) { ctx.r3.u64 = 0; return; }
     if (const uint8_t* p = GuestPtr<const uint8_t>(buffer)) gate::Sent(socket, p, length);
     ctx.r3.u64 = length;
@@ -730,6 +915,18 @@ PPC_FUNC(__imp__NetDll_send)
 // (xnc, socket, buffer, length, flags)
 PPC_FUNC(__imp__NetDll_recv)
 {
+    if (const Socket datagrams = FindSocket(ctx.r4.u32); datagrams.peer && online::Get())
+    {
+        online::Datagram datagram;
+        bool self = false;
+        auto* to = GuestPtr<char>(ctx.r5.u32);
+        if (!to || !NextDatagram(datagrams.port, datagram, self))
+        { t_lastError = 10035; ctx.r3.u64 = uint32_t(-1); return; }
+        const uint32_t got = std::min<uint32_t>(uint32_t(datagram.bytes.size()), ctx.r6.u32);
+        std::memcpy(to, datagram.bytes.data(), got);
+        ctx.r3.u64 = got;
+        return;
+    }
     if (!kernel::OnlineProbe() || !IsProbeSocket(ctx.r4.u32)) { ctx.r3.u64 = 0; return; }
     uint8_t* out = GuestPtr<uint8_t>(ctx.r5.u32);
     const int n = out ? gate::Receive(ctx.r4.u32, out, ctx.r6.u32) : -1;
@@ -748,7 +945,8 @@ PPC_FUNC(__imp__NetDll_select)
 {
     if (!kernel::OnlineProbe()) { ctx.r3.u64 = 0; return; }
     const uint32_t readfds = ctx.r5.u32, writefds = ctx.r6.u32, exceptfds = ctx.r7.u32;
-    // Readable: the probe sockets the stand-in server has an answer queued on.
+    // Readable: the probe sockets the stand-in server has an answer queued on, and
+    // the datagram sockets the service has something for.
     uint32_t readable = 0;
     if (readfds)
     {
@@ -756,7 +954,7 @@ PPC_FUNC(__imp__NetDll_select)
         for (uint32_t i = 0; i < count; ++i)
         {
             const uint32_t socket = GuestPtr<be32>(readfds)[1 + i];
-            if (IsProbeSocket(socket) && gate::Readable(socket)) GuestPtr<be32>(readfds)[1 + readable++] = socket;
+            if (IsProbeSocket(socket) ? gate::Readable(socket) : DatagramWaiting(socket)) GuestPtr<be32>(readfds)[1 + readable++] = socket;
         }
         *GuestPtr<be32>(readfds) = readable;
     }

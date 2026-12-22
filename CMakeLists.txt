@@ -174,6 +174,11 @@ else()
 endif()
 set(PES17_ONLINE_SOURCES "")
 set(PES17_ONLINE_DEFINITIONS "")
+# On phones the game server's own relay comes first; it only starts with the
+# launcher's online setting on (runtime/online/relay.cpp).
+if(ANDROID OR IOS)
+    list(INSERT PES17_ONLINE_BACKENDS 0 relay)
+endif()
 foreach(backend ${PES17_ONLINE_BACKENDS})
     list(APPEND PES17_ONLINE_SOURCES "${CMAKE_SOURCE_DIR}/runtime/online/${backend}.cpp")
     string(TOUPPER "${backend}" backend_upper)

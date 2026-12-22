@@ -80,6 +80,9 @@ namespace online
                                const void* bytes, size_t size) = 0;
         // The next datagram that arrived for `port`, without waiting.
         virtual bool Receive(uint16_t port, Datagram& out) = 0;
+        // Whether Receive() has one for `port`. A service that can't tell says
+        // yes: the title then asks and hears that there is none.
+        virtual bool Waiting(uint16_t port) { (void)port; return true; }
 
         // Optional: invitations. A service that can bring a friend to this
         // player's game is told how to join it -- the console line the title's
@@ -116,6 +119,7 @@ namespace online
     // One per backend, in its file.
     std::unique_ptr<Service> MakeSteam();
     std::unique_ptr<Service> MakeLan();
+    std::unique_ptr<Service> MakeRelay();
 
     // The service, started on first use: the first backend built in that
     // starts. Null when there is none or none could start.

@@ -12,6 +12,9 @@ namespace
         std::unique_ptr<online::Service> (*make)();
     };
     constexpr Backend kBackends[] = {
+#ifdef PES17_ONLINE_RELAY
+        { "relay", online::MakeRelay },   // only with the launcher's online setting on
+#endif
 #ifdef PES17_ONLINE_STEAM
         { "steam", online::MakeSteam },
 #endif
