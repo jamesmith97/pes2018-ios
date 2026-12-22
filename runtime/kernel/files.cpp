@@ -851,6 +851,16 @@ namespace
                 dir.entries.push_back(e.path());
             }
         }
+        // The data-pack list names an archive that sits in a mod's own folder. Opening
+        // it by name finds it there (ResolveForReading), so the title's look for that
+        // one name has to as well: when a listed archive is not found it drops the
+        // whole list, and every other data pack with it.
+        std::error_code same;
+        if (dir.entries.empty() && pattern.find_first_of("*?") == std::string::npos && fs::equivalent(dir.path, ModDir(), same))
+        {
+            fs::path nested;
+            if (ResolveForReading(dir.path, false, pattern, nested) && fs::is_regular_file(nested, same)) dir.entries.push_back(nested);
+        }
         std::sort(dir.entries.begin(), dir.entries.end(),
                   [](const fs::path& a, const fs::path& b) { return Lower(a.filename().string()) < Lower(b.filename().string()); });
         dir.listed = true;
