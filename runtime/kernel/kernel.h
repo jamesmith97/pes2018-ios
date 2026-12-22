@@ -34,6 +34,14 @@ namespace kernel
     void     ReportMemory();
     // The heap block holding `address` (as the window it was named through).
     bool     FindAllocation(uint32_t address, uint32_t& at, uint32_t& size);
+
+    // The live block of the 512 MB bank over a guest address (any window), for a GPU
+    // write that lands later than the title asked for it. `serial` is new for every
+    // allocation, so a block freed and handed out again is not the same one.
+    struct BankBlock { uint64_t serial = 0; uint32_t begin = 0, end = 0; bool physical = false; };
+    BankBlock BlockOver(uint32_t guestAddress);
+    // Runs `write` while the block can't be freed; false (not run) when it already was.
+    bool     WhileLive(const BankBlock& block, const std::function<void()>& write);
     // Which allocations (by either API) cover the bank bytes this guest address names
     // through any window, with the guest call chain that made each. For hunting memory
     // that two owners think is theirs.

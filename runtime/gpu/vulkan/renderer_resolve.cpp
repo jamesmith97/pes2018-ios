@@ -201,6 +201,7 @@ namespace vk::renderer::detail
         uint32_t destination = 0, va = 0, destX = 0, destY = 0, width = 0, height = 0;
         uint32_t imageWidth = 0, imageHeight = 0, pitchBlocks = 0, pitch = 0, endian = 0;
         bool swap = false;
+        kernel::BankBlock block;       // the title's memory it goes to, as it was when queued
         std::chrono::steady_clock::time_point queued;
     };
 
@@ -282,7 +283,14 @@ namespace vk::renderer::detail
         std::memcpy(local.data(), p.staging.mapped, imageBytes);
         const uint8_t* const pixels = local.data();
         uint8_t* const base = guest::Base() + p.va;
-        for (uint32_t y = p.destY; y < p.destY + p.height && y < p.imageHeight; y++)
+        // The title may have freed the destination since the resolve was queued, and its heap
+        // may own those pages by now. Late pixels on the heap's free lists (white ones are
+        // FFFFFFFF) fit the crashes in sub_82438F58 that three phones reported, though no log
+        // shows the write itself. So write only while the block is still the one it was, and
+        // only inside it.
+        const uint32_t offset = p.va & 0x1FFFFFFFu;
+        const auto rows = [&](uint32_t from, uint32_t to) {
+        for (uint32_t y = from; y < to; y++)
             for (uint32_t x = p.destX; x < p.destX + p.width && x < p.imageWidth; x++)
             {
                 const uint8_t* px = &pixels[(size_t(y) * p.imageWidth + x) * 4];
@@ -292,8 +300,23 @@ namespace vk::renderer::detail
                                       uint32_t(c[2]) << 16 | uint32_t(c[3]) << 24;
                 const uint32_t stored = p.endian == 2 ? __builtin_bswap32(word) : word;
                 const int32_t at = gpu::TiledOffset2D(int32_t(x), int32_t(y), p.pitchBlocks, 2);
+                if (uint64_t(offset) + uint32_t(at) + 4 > p.block.end) continue;
                 std::memcpy(base + at, &stored, 4);
             }
+        };
+        const uint32_t end = std::min(p.destY + p.height, p.imageHeight);
+        for (uint32_t y = p.destY; y < end; y += 32)   // in steps, so a free waits only briefly
+        {
+            const uint32_t to = std::min(y + 32, end);
+            if (!kernel::WhileLive(p.block, [&] { rows(y, to); }))
+            {
+                static std::atomic<int> told{ 0 };
+                if (told++ < 20)
+                    LOGW("resolve: %ux%u for %08X dropped at row %u: the title freed that memory first",
+                         p.width, p.height, p.destination, y);
+                return;
+            }
+        }
         gpu::NoteWriteBack();
         // Fetches read guest memory from now on -- unless the copy has been resolved to again
         // since, when it belongs to that later resolve.
@@ -358,8 +381,20 @@ namespace vk::renderer::detail
                         uint32_t width, uint32_t height, uint32_t pitchBlocks, uint32_t pitch, bool swap,
                         uint32_t endian)
     {
+        const kernel::BankBlock block = kernel::BlockOver(va);
+        if (!block.physical)
+        {
+            // The title only resolves to its physical blocks, so it already gave this one up;
+            // its heap may own the pages by now.
+            static std::atomic<int> told{ 0 };
+            if (told++ < 20)
+                LOGW("resolve: %ux%u for %08X not written back: %s", width, height, destination,
+                     block.serial ? "heap memory" : "no live block");
+            return;
+        }
         if (g_pendingWriteBacks.size() >= kMostPendingWriteBacks) PublishWriteBacksNow();
         PendingWriteBack p;
+        p.block = block;
         if (!TakeStaging(VkDeviceSize(into.width) * into.height * 4, p.staging)) return;
         p.copy = &into;
         p.image = into.image;

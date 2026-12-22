@@ -20,6 +20,12 @@ namespace
     // Live bytes per API, for `files/report_memory`.
     std::mutex g_accountLock;
     std::map<uint32_t, uint32_t> g_virtualLive, g_physicalLive;
+    // Both APIs' blocks of the bank, by offset into it (kernel::BlockOver).
+    std::map<uint32_t, kernel::BankBlock> g_bankBlocks;
+    uint64_t g_bankSerial = 0;
+    // The far heap (20000000..80000000) is not in the bank; physical blocks are
+    // accounted by their offset already.
+    bool InBank(uint32_t at) { return at < 0x20000000u || at >= guest::kCachedBase; }
     // Who asked, for the report: the guest return addresses two and three frames
     // up (the first is the engine's allocator wrapper, sub_8339E020 & co).
     struct Caller { uint32_t a = 0, b = 0, c = 0; };
@@ -43,8 +49,14 @@ namespace
     void Account(std::map<uint32_t, uint32_t>& live, uint32_t at, uint32_t size, const PPCContext* ctx = nullptr)
     {
         std::lock_guard held(g_accountLock);
-        if (size) { live[at] = size; if (ctx) g_callers[at] = CallerOf(*ctx); }
-        else { live.erase(at); g_callers.erase(at); }
+        if (size)
+        {
+            live[at] = size;
+            if (ctx) g_callers[at] = CallerOf(*ctx);
+            const uint32_t offset = at & 0x1FFFFFFFu;
+            if (InBank(at)) g_bankBlocks[offset] = { ++g_bankSerial, offset, offset + size, &live == &g_physicalLive };
+        }
+        else { live.erase(at); g_callers.erase(at); if (InBank(at)) g_bankBlocks.erase(at & 0x1FFFFFFFu); }
     }
     // Takes `at` out of `live` if this API handed it out. The bank serves both
     // APIs and reuses a freed start first-fit, so a stale free names whatever
@@ -58,12 +70,32 @@ namespace
         std::lock_guard held(g_accountLock);
         if (!live.erase(at)) return false;
         g_callers.erase(at);
+        if (InBank(at)) g_bankBlocks.erase(at & 0x1FFFFFFFu);
         return true;
     }
     std::atomic<int> g_traceCommits{ 0 };
     constexpr uint32_t X_MEM_COMMIT  = 0x00001000;
     constexpr uint32_t X_MEM_RESERVE = 0x00002000;
     constexpr uint32_t X_MEM_RELEASE = 0x00008000;
+}
+
+kernel::BankBlock kernel::BlockOver(uint32_t guestAddress)
+{
+    const uint32_t offset = guestAddress & 0x1FFFFFFFu;
+    std::lock_guard held(g_accountLock);
+    auto it = g_bankBlocks.upper_bound(offset);
+    if (it == g_bankBlocks.begin()) return {};
+    --it;
+    return offset < it->second.end ? it->second : BankBlock{};
+}
+
+bool kernel::WhileLive(const BankBlock& block, const std::function<void()>& write)
+{
+    std::lock_guard held(g_accountLock);
+    const auto it = g_bankBlocks.find(block.begin);
+    if (it == g_bankBlocks.end() || it->second.serial != block.serial) return false;
+    write();
+    return true;
 }
 
 PPC_FUNC(__imp__NtAllocateVirtualMemory)

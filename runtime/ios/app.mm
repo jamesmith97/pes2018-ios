@@ -3119,6 +3119,7 @@ static NSDictionary* PESFetchRanking(NSString* server)
         // Patch archives are still being unpacked; starting now would read a
         // container as a .cpk and hang. Remember the intent and start when done.
         _playRequested = true;
+        _wasRepairing = true;
         std::lock_guard lock(g_repairLock);
         _status.hidden = NO;
         _status.text = [NSString stringWithUTF8String:(g_repairText + " · กรุณารอสักครู่").c_str()];
@@ -5874,6 +5875,9 @@ static NSString* PESSizeText(unsigned long long n)
     // the notice and calls here again once g_repairingPatches clears).
     if (g_repairingPatches.load())
     {
+        // Set here too: the patches can be done before the first tick sees them being
+        // prepared, and nothing would call back (the launcher then never found the game).
+        _wasRepairing = true;
         _launcher.hidden = NO;
         _touch.hidden = YES;
         std::lock_guard lock(g_repairLock);

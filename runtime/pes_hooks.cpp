@@ -249,6 +249,99 @@ GUEST_HOOK(825B9178)
     GUEST_ORIG(825B9178)(ctx, base);
 }
 
+// The CRT's heap (sub_82438F58 = RtlAllocateHeap: r3 the heap, r5 the size). Three
+// phones crashed here in builds 98-103 following a free block whose links had become
+// FFFFFFFF: something wrote over memory after it was freed. A free list is a ring of
+// { next, previous } through the free blocks, 128 of them at heap+180: list n for blocks
+// of n*16 bytes, list 0 for bigger ones. Before the title walks a list, check the blocks
+// it will visit; a list with a broken one is emptied (its blocks are lost, a few KB) and
+// the damage logged, so the match goes on and the log names the owner.
+namespace
+{
+    constexpr uint32_t kHeapLists = 0x180, kHeapListBits = 0x160, kHeapFlags = 0x14, kHeapLock = 0x580;
+
+    bool GoodLinks(uint32_t node)
+    {
+        const auto fits = [](uint32_t p) { return p >= 0x20000000u && p < 0xC0000000u && !(p & 3); };
+        if (!fits(node)) return false;
+        const uint32_t next = GuestPtr<be32>(node)[0], previous = GuestPtr<be32>(node)[1];
+        return fits(next) && fits(previous) && GuestPtr<be32>(next)[1] == node && GuestPtr<be32>(previous)[0] == node;
+    }
+
+    // The first broken block the allocation would meet in list `n`, or 0.
+    uint32_t BrokenBlock(uint32_t heap, uint32_t n, uint32_t units)
+    {
+        const uint32_t head = heap + kHeapLists + n * 8;
+        uint32_t node = GuestPtr<be32>(head)[n ? 1 : 0];   // the small lists are taken from the back
+        if (n) return node == head || GoodLinks(node) ? 0 : node;
+        const uint32_t last = GuestPtr<be32>(head)[1];
+        if (last != head && !GoodLinks(last)) return last;
+        for (uint32_t steps = 0; node != head && steps < 4096; steps++)
+        {
+            if (!GoodLinks(node)) return node;
+            if (*GuestPtr<be16>(node - 8) >= units) break;   // the block it takes
+            node = GuestPtr<be32>(node)[0];
+        }
+        return 0;
+    }
+
+    bool HeapListsGood(uint32_t heap, uint32_t units, uint32_t& list, uint32_t& block)
+    {
+        if (units < 0x80)
+            for (uint32_t n = units; n < 0x80; n++)
+            {
+                const uint32_t head = heap + kHeapLists + n * 8;
+                if (GuestPtr<be32>(head)[1] == head) continue;   // empty
+                block = BrokenBlock(heap, n, units);
+                list = n;
+                return block == 0;
+            }
+        list = 0;
+        block = BrokenBlock(heap, 0, units);
+        return block == 0;
+    }
+}
+
+GUEST_HOOK(82438F58)
+{
+    const uint32_t heap = ctx.r3.u32, size = ctx.r5.u32;
+    const uint32_t units = ((size ? size : 1u) + 0x1Fu) >> 4;
+    uint32_t list = 0, block = 0;
+    // Unlocked first: another thread mid-change only costs the second, locked look.
+    if (size < 0x7F000 && heap >= 0x20000000u && heap < 0xA0000000u && !HeapListsGood(heap, units, list, block))
+    {
+        PPCContext saved = ctx;
+        const bool serialised = !(*GuestPtr<be32>(heap + kHeapFlags) & 1);
+        const uint32_t lock = *GuestPtr<be32>(heap + kHeapLock);
+        if (serialised) { ctx.r3.u64 = lock; __imp__RtlEnterCriticalSection(ctx, base); }
+        for (int tries = 0; tries < 8 && !HeapListsGood(heap, units, list, block); tries++)
+        {
+            static std::atomic<int> told{ 0 };
+            if (told++ < 20)
+            {
+                LOGW("heap-check: heap %08X list %u: free block %08X has broken links; list emptied (asked %u bytes)",
+                     heap, list, block, size);
+                if (block >= 0x20000040u && block < 0xBFFFFF00u)
+                {
+                    DumpGuestBytes("the block", block - 32, 96);
+                    LOGW("heap-check: owners %s", kernel::OwnersOf(block).c_str());
+                }
+            }
+            const uint32_t head = heap + kHeapLists + list * 8;
+            GuestPtr<be32>(head)[0] = head;
+            GuestPtr<be32>(head)[1] = head;
+            if (list)
+            {
+                auto* const bits = GuestPtr<be32>(heap + kHeapListBits + (list >> 5) * 4);
+                *bits = *bits & ~(1u << (list & 31));
+            }
+        }
+        if (serialised) { ctx.r3.u64 = lock; __imp__RtlLeaveCriticalSection(ctx, base); }
+        ctx = saved;
+    }
+    GUEST_ORIG(82438F58)(ctx, base);
+}
+
 // Online probe: the title's game-server traffic is Blowfish (tables at 83D85BF0).
 // sub_839DB290 is the key schedule (r3 the context, r4 the key, r5 its length);
 // sub_839DB858 encrypts and sub_839DB9C8 decrypts (r3 context, r4 in, r5 out,
