@@ -1708,7 +1708,8 @@ static NSDictionary* PESFetchRanking(NSString* server)
     UIButton* _aboutButton;
     UIButton* _heartButton;    // ❤️ for the maker, counted by the stats worker
     UIButton* _langButton;     // 🌐 TH / EN at the top right: the launcher's language
-    UIButton* _rankButton;     // 🏆 beside the chat: the online ranking (shown when updates.json names a server)
+    UIButton* _rankButton;     // 🏆, draggable: the online ranking (shown when updates.json names a server)
+    bool _rankDragging;
     UIButton* _chatButton;     // floating 💬: the players' chat room (chat.mm); the player can drag it
     bool _chatDragging;
     UILabel* _chatBadge;       // red count of unread chat messages on the 💬
@@ -2001,13 +2002,14 @@ static NSDictionary* PESFetchRanking(NSString* server)
     _heartButton.hidden = YES;   // shown once the counter answers
     [_launcher addSubview:_heartButton];
 
-    // The online ranking: a round 🏆 left of the chat button's corner.
+    // The online ranking: a round 🏆 in the free space in the middle; the player can drag it anywhere.
     _rankButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [_rankButton setTitle:@"🏆" forState:UIControlStateNormal];
     _rankButton.backgroundColor = [UIColor colorWithRed:0.07 green:0.09 blue:0.08 alpha:0.92];
     _rankButton.layer.borderWidth = 1.5;
     _rankButton.layer.borderColor = PESLime().CGColor;
     [_rankButton addTarget:self action:@selector(openRanking) forControlEvents:UIControlEventTouchUpInside];
+    [_rankButton addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(rankDragged:)]];
     [_launcher addSubview:_rankButton];
 
     // The players' chat: a round 💬 floating in the bottom-right corner.
@@ -2472,12 +2474,20 @@ static NSDictionary* PESFetchRanking(NSString* server)
                                                                        [d doubleForKey:@"chat_button_y"] * h) snap:NO];
         }
         _chatButton.layer.cornerRadius = chatD / 2.0;
-        _rankButton.frame = CGRectMake(w - safe.right - chatD * 2.0 - 26.0 * scale, h - safe.bottom - chatD - 10.0 * scale, chatD, chatD);
+        if (!_rankDragging) {
+            // Mid-screen beside the title, clear of every other button, until the player moves it.
+            _rankButton.frame = CGRectMake(w / 2.0 - chatD / 2.0, CGRectGetMaxY(_brand.frame) - chatD / 2.0, chatD, chatD);
+            NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
+            if ([d objectForKey:@"rank_button_x"] && [d objectForKey:@"rank_button_y"])
+                _rankButton.center = [self chatButtonClamp:CGPointMake([d doubleForKey:@"rank_button_x"] * w,
+                                                                       [d doubleForKey:@"rank_button_y"] * h) snap:NO];
+        }
         _rankButton.layer.cornerRadius = chatD / 2.0;
         _rankButton.titleLabel.font = [UIFont systemFontOfSize:22.0 * scale];
         _rankButton.hidden = [NSUserDefaults.standardUserDefaults stringForKey:@"online_server"].length == 0;
         [self layoutChatBadge];
         _chatButton.titleLabel.font = [UIFont systemFontOfSize:22.0 * scale];
+        [_launcher bringSubviewToFront:_rankButton];
         [_launcher bringSubviewToFront:_chatButton];
     }
     _heartButton.frame = CGRectMake(leftX + leftW - heartW, version.frame.origin.y + 8.0 * scale - heartH / 2.0, heartW, heartH);
@@ -5030,6 +5040,26 @@ static NSString* PESSizeText(unsigned long long n)
             [d setDouble:end.y / size.height forKey:@"chat_button_y"];
         }
         _chatDragging = false;
+    }
+}
+
+// Unlike the 💬, the 🏆 stays exactly where it is dropped.
+- (void)rankDragged:(UIPanGestureRecognizer*)pan
+{
+    UIView* host = _rankButton.superview;
+    if (pan.state == UIGestureRecognizerStateBegan) _rankDragging = true;
+    const CGPoint t = [pan translationInView:host];
+    [pan setTranslation:CGPointZero inView:host];
+    _rankButton.center = [self chatButtonClamp:CGPointMake(_rankButton.center.x + t.x, _rankButton.center.y + t.y) snap:NO];
+    if (pan.state == UIGestureRecognizerStateEnded || pan.state == UIGestureRecognizerStateCancelled ||
+        pan.state == UIGestureRecognizerStateFailed) {
+        const CGSize size = host.bounds.size;
+        if (size.width > 0 && size.height > 0) {
+            NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
+            [d setDouble:_rankButton.center.x / size.width forKey:@"rank_button_x"];
+            [d setDouble:_rankButton.center.y / size.height forKey:@"rank_button_y"];
+        }
+        _rankDragging = false;
     }
 }
 
