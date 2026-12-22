@@ -6,6 +6,7 @@
 #include "crash.h"
 #include "kernel/kernel.h"
 #include "kernel/gate_server.h"
+#include "cpk_watch.h"
 #include "guest_memory.h"
 #include "run.h"
 #include <ppc_config.h>
@@ -658,6 +659,25 @@ void pes17::FillHandlerSlots(uint8_t* base)
 // data: it stays on the phone unless its owner sends it.
 namespace
 {
+    // Which coaches have a picture (the others show a grey head): to the log, so the
+    // server can offer those. Once a run, off the game's threads.
+    void LogCoachPictures()
+    {
+        for (const auto& folder : { kernel::GameRoot(), kernel::SaveRoot().parent_path() / "Mods" })
+        {
+            std::error_code error;
+            for (std::filesystem::recursive_directory_iterator it(folder, error), end; !error && it != end; it.increment(error))
+            {
+                if (it->path().extension() != ".cpk") continue;
+                // One line an archive: the log folds lines that differ only in numbers.
+                std::string line;
+                for (const auto& name : cpk_watch::NamesIn(it->path(), "common/render/symbol/coach"))
+                    line += ' ' + name.substr(0, name.find('.'));
+                if (!line.empty()) LOGI("db: coach pictures in %s:%s", it->path().filename().string().c_str(), line.c_str());
+            }
+        }
+    }
+
     void ExportTable(const std::string& path, uint32_t recordSize, const uint8_t* data, uint32_t size)
     {
         const std::string name = path.substr(path.find_last_of('/') + 1);
@@ -677,6 +697,7 @@ namespace
         std::lock_guard guard(lock);
         const bool first = written.empty();
         if (!written.insert(path).second) return;
+        if (first) std::thread(LogCoachPictures).detach();
         std::error_code ignored;
         const auto folder = kernel::SaveRoot().parent_path() / "Logs";
         std::filesystem::create_directories(folder, ignored);

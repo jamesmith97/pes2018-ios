@@ -275,6 +275,33 @@ namespace
 
 namespace cpk_watch
 {
+    std::vector<std::string> NamesIn(const fs::path& archive, const std::string& folder)
+    {
+        std::vector<std::string> out;
+        std::ifstream file(archive, std::ios::binary);
+        auto read = [&](uint64_t at, size_t size)
+        {
+            std::vector<uint8_t> bytes(size);
+            file.clear();
+            file.seekg(std::streamoff(at));
+            file.read(reinterpret_cast<char*>(bytes.data()), std::streamsize(size));
+            bytes.resize(size_t(std::max<std::streamsize>(file.gcount(), 0)));
+            return bytes;
+        };
+        std::vector<uint8_t> head = read(0, 0x1000);
+        Utf h, t;
+        if (head.size() < 64 || std::memcmp(head.data(), "CPK ", 4) != 0) return out;
+        if (!h.Load(head.data() + 16, std::min<uint64_t>(head.size() - 16, Le64(head.data() + 8))) || h.rows.empty()) return out;
+        const uint64_t at = h.Number(0, "TocOffset"), size = h.Number(0, "TocSize");
+        if (!at || size < 64 || size > (64u << 20)) return out;
+        std::vector<uint8_t> toc = read(at, size_t(size));
+        // Some packs have other bytes in place of "TOC "; the title doesn't mind either.
+        if (toc.size() < 64 || !t.Load(toc.data() + 16, toc.size() - 16)) return out;
+        for (uint32_t r = 0; r < t.rows.size(); r++)
+            if (t.Text(r, "DirName") == folder) out.push_back(t.Text(r, "FileName"));
+        return out;
+    }
+
     void OnRead(const fs::path& path, long long position, uint8_t* data, size_t size)
     {
         if (!data || !size || position < 0) return;

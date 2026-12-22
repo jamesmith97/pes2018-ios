@@ -18,8 +18,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <string>
+#include <vector>
 
 namespace cpk_watch
 {
     void OnRead(const std::filesystem::path& path, long long position, uint8_t* data, size_t size);
+
+    // The files an archive on this phone holds in `folder` ("common/render/symbol/coach").
+    std::vector<std::string> NamesIn(const std::filesystem::path& archive, const std::string& folder);
 }
