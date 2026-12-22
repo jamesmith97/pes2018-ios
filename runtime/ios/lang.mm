@@ -259,6 +259,8 @@ NSString* PESTr(NSString* thai)
         @"ครึ่งเดียว": @"Half",
         @"ความคมชัด FSR (เฉพาะโหมดที่มี +)": @"FSR sharpness (modes with + only)",
         @"FXAA ลบขอบหยัก": @"FXAA edge smoothing",
+        @"900p+ และ 1080p+ ต้องเพิ่มแรมให้แอพก่อน แล้วเปิดเกมใหม่": @"900p+ and 1080p+ need the app to have increased memory first, then restart the game",
+        @"1080p+ ใช้ได้เมื่อเปิด \"บีบอัด Texture\" ในตั้งค่า > กราฟิก แล้วเปิดเกมใหม่": @"For 1080p+, turn on \"Texture compression\" in Settings > Graphics, then restart the game",
         @"ความละเอียดเปลี่ยนเมื่อภาพสนามขึ้น · เงาและ AA ตั้งนอกเกม": @"Resolution changes once the pitch is shown · shadows and AA are set outside the game",
         @"แชทในเกม 💬": @"In-game chat 💬",
         @"แจ้งเตือนแชทระหว่างเตะ": @"Chat banners during matches",

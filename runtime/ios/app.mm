@@ -1357,6 +1357,7 @@ static CGFloat PESHudDesignHeight() {
     UILabel* _face;
     UIView* _panel;
     __weak UISegmentedControl* _sharpness;   // on the picture page; greyed out without FSR
+    __weak UILabel* _pictureHint;   // the page's last line; also says why a resolution is locked
     CGPoint _grabOffset;
     BOOL _dragged;
 }
@@ -1552,18 +1553,23 @@ static CGFloat PESHudDesignHeight() {
 // The settings that can change while the game draws (gpu/vulkan/live_settings.h). They are
 // the launcher's own keys and values, so both pages always say the same.
 - (NSArray<NSString*>*)resolutionValues {
-    NSMutableArray<NSString*>* values = [@[@"performance", @"native", @"sharp"] mutableCopy];
-    if (!g_memoryLocked) {
-        [values addObject:@"ss125"];
-        // 1080p needs the compressed textures, which are chosen when the game starts.
-        if (std::getenv("PES17_BC_ASTC")) [values addObject:@"fsr1080"];
-    }
-    return values;
+    return @[@"performance", @"native", @"sharp", @"ss125", @"fsr1080"];
+}
+
+// Why a resolution can't be chosen in this run, with what to do about it; nil when it can.
+- (NSString*)resolutionLock:(NSString*)value {
+    const bool full = [value isEqualToString:@"fsr1080"];
+    if (!full && ![value isEqualToString:@"ss125"]) return nil;
+    if (g_memoryLocked) return PESTr(@"900p+ และ 1080p+ ต้องเพิ่มแรมให้แอพก่อน แล้วเปิดเกมใหม่");
+    // 1080p needs the compressed textures, which are chosen when the game starts.
+    if (full && !std::getenv("PES17_BC_ASTC"))
+        return PESTr(@"1080p+ ใช้ได้เมื่อเปิด \"บีบอัด Texture\" ในตั้งค่า > กราฟิก แล้วเปิดเกมใหม่");
+    return nil;
 }
 
 - (NSString*)liveResolution {
     NSString* now = [NSUserDefaults.standardUserDefaults stringForKey:@"resolution"] ?: @"native";
-    return [[self resolutionValues] containsObject:now] ? now : @"native";
+    return [[self resolutionValues] containsObject:now] && ![self resolutionLock:now] ? now : @"native";
 }
 
 - (UISegmentedControl*)segments:(NSArray<NSString*>*)titles selected:(NSUInteger)index action:(SEL)sel {
@@ -1619,7 +1625,24 @@ static CGFloat PESHudDesignHeight() {
     NSMutableArray<NSString*>* titles = [NSMutableArray array];
     for (NSString* v in values) [titles addObject:names[v]];
     NSString* resolution = [self liveResolution];
-    place([self segments:titles selected:[values indexOfObject:resolution] action:@selector(resolutionChanged:)]);
+    UISegmentedControl* resolutions = [self segments:titles selected:[values indexOfObject:resolution]
+                                              action:@selector(resolutionChanged:)];
+    place(resolutions);
+    // A locked choice stays in sight, faint; a clear button over it takes the tap and says why.
+    [resolutions setTitleTextAttributes:@{ NSFontAttributeName: [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold],
+                                           NSForegroundColorAttributeName: [UIColor colorWithWhite:1 alpha:0.35] }
+                               forState:UIControlStateDisabled];
+    const CGFloat segment = resolutions.frame.size.width / values.count;
+    for (NSUInteger i = 0; i < values.count; ++i) {
+        if (![self resolutionLock:values[i]]) continue;
+        [resolutions setEnabled:NO forSegmentAtIndex:i];
+        UIButton* why = [UIButton buttonWithType:UIButtonTypeCustom];
+        why.frame = CGRectMake(pad + segment * i, y + 20, segment, 30);
+        why.tag = (NSInteger)i;
+        why.accessibilityLabel = titles[i];
+        [why addTarget:self action:@selector(lockedResolutionTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [p addSubview:why];
+    }
 
     y += 58;
     label(PESTr(@"ผู้ชมในสนาม"));
@@ -1653,8 +1676,23 @@ static CGFloat PESHudDesignHeight() {
     hint.font = [UIFont systemFontOfSize:11];
     hint.textColor = [UIColor colorWithWhite:1 alpha:0.6];
     hint.adjustsFontSizeToFitWidth = YES;
+    _pictureHint = hint;
 
     [self placePanel:p];
+}
+
+- (void)lockedResolutionTapped:(UIButton*)b {
+    NSArray<NSString*>* values = [self resolutionValues];
+    if (b.tag < 0 || (NSUInteger)b.tag >= values.count) return;
+    NSString* why = [self resolutionLock:values[(NSUInteger)b.tag]];
+    if (!why || !_pictureHint) return;
+    CGRect f = _pictureHint.frame;
+    f.size.height = 34;
+    _pictureHint.frame = f;
+    _pictureHint.numberOfLines = 2;
+    _pictureHint.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
+    _pictureHint.textColor = PESLime();
+    _pictureHint.text = why;
 }
 
 - (void)backToMenu { [self hidePanel]; [self showPanel]; }
@@ -1669,6 +1707,7 @@ static CGFloat PESHudDesignHeight() {
     NSArray<NSString*>* values = [self resolutionValues];
     if (s.selectedSegmentIndex < 0 || (NSUInteger)s.selectedSegmentIndex >= values.count) return;
     NSString* value = values[(NSUInteger)s.selectedSegmentIndex];
+    if ([self resolutionLock:value]) return;
     [self keepPicture:value forKey:@"resolution"];
     const int sixteenths = [value isEqualToString:@"performance"] ? 12 : [value isEqualToString:@"ss125"] ? 20
                          : [value isEqualToString:@"fsr1080"] ? 24 : 16;
