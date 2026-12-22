@@ -258,9 +258,19 @@
 			<key>DefaultValue</key>
 			<true/>
 			<key>Key</key>
-			<string>show_fps</string>
+			<string>hud_fps</string>
 			<key>Title</key>
 			<string>Show frame rate</string>
+			<key>Type</key>
+			<string>PSToggleSwitchSpecifier</string>
+		</dict>
+		<dict>
+			<key>DefaultValue</key>
+			<true/>
+			<key>Key</key>
+			<string>show_fps</string>
+			<key>Title</key>
+			<string>Show HUD (memory, battery, heat)</string>
 			<key>Type</key>
 			<string>PSToggleSwitchSpecifier</string>
 		</dict>

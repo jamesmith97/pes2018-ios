@@ -511,6 +511,8 @@ namespace
             if ([[d stringForKey:@"quality_preset"] isEqualToString:@"low"]) [d setBool:NO forKey:@"dynamic_res"];
             [d setBool:YES forKey:@"low_preset_fixed_res_v1"];
         }
+        // The FPS row got its own switch: it starts where the old HUD switch was left.
+        if (![d objectForKey:@"hud_fps"]) [d setBool:[d boolForKey:@"show_fps"] forKey:@"hud_fps"];
         // Individual Settings.bundle controls are authoritative. Do not apply a
         // hidden quality_preset here: Root.plist exposes per-setting controls,
         // and rewriting them at every launch silently discards the player's choices.
@@ -1081,6 +1083,16 @@ static void PESStyleClose(UIButton* b)
 }
 @end
 
+// What the HUD shows: the frame-rate row ("hud_fps") and the details under it
+// ("show_fps", its old name: it used to be the switch for the whole HUD).
+static BOOL PESHudShowsFPS() { return [NSUserDefaults.standardUserDefaults boolForKey:@"hud_fps"]; }
+static BOOL PESHudShowsDetails() { return [NSUserDefaults.standardUserDefaults boolForKey:@"show_fps"]; }
+// Height of the HUD in its 220-wide design: the FPS row is 25 points, the details 61.
+static CGFloat PESHudDesignHeight() {
+    if (!PESHudShowsDetails()) return 29.0;
+    return PESHudShowsFPS() ? 86.0 : 61.0;
+}
+
 // In-game performance HUD: frame rate, frame time, app memory, available RAM and iOS thermal state.
 @interface PESThermalHUD : UIView
 @property(nonatomic, strong) UILabel *fpsLabel;
@@ -1190,7 +1202,12 @@ static void PESStyleClose(UIButton* b)
     [super layoutSubviews];
     CGFloat width = CGRectGetWidth(self.bounds);
     CGFloat height = CGRectGetHeight(self.bounds);
-    CGFloat scale = MIN(width / 220.0, height / 86.0);
+    const BOOL showFPS = PESHudShowsFPS(), showDetails = PESHudShowsDetails();
+    CGFloat scale = MIN(width / 220.0, height / PESHudDesignHeight());
+    self.fpsLabel.hidden = self.frameTimeLabel.hidden = !showFPS;
+    for (UIView *v in @[self.memoryLabel, self.availableLabel, self.batteryBody, self.batteryNub,
+                        self.batteryLabel, self.clockLabel, self.thermalDot, self.thermalLabel])
+        v.hidden = !showDetails;
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
     CGFloat preferredFPS = [d objectForKey:@"hud_fps_size"] ? [d doubleForKey:@"hud_fps_size"] : 11.0;
     self.fpsLabel.font = [UIFont monospacedDigitSystemFontOfSize:MIN(20.0, MAX(15.0, preferredFPS + 7.0)) * scale weight:UIFontWeightBold];
@@ -1204,10 +1221,12 @@ static void PESStyleClose(UIButton* b)
     CGFloat topRowY = 3.0 * scale;
     self.fpsLabel.frame = CGRectMake(inset, topRowY, width * 0.57 - inset, 23.0 * scale);
     self.frameTimeLabel.frame = CGRectMake(width * 0.60, topRowY, width * 0.36, 23.0 * scale);
-    self.memoryLabel.frame = CGRectMake(inset, 28.0 * scale, width * 0.49, 19.0 * scale);
-    self.availableLabel.frame = CGRectMake(width * 0.51, 28.0 * scale, width * 0.45, 19.0 * scale);
+    // Without the FPS row the details move up into its place.
+    const CGFloat detailsY = (showFPS ? 28.0 : 3.0) * scale;
+    self.memoryLabel.frame = CGRectMake(inset, detailsY, width * 0.49, 19.0 * scale);
+    self.availableLabel.frame = CGRectMake(width * 0.51, detailsY, width * 0.45, 19.0 * scale);
     // Battery row: the drawn battery, then "แบต NN%".
-    CGFloat batY = 48.0 * scale;
+    CGFloat batY = detailsY + 20.0 * scale;
     CGFloat batBodyW = 22.0 * scale, batBodyH = 11.0 * scale;
     self.batteryBody.layer.borderWidth = MAX(0.75, 1.0 * scale);
     self.batteryBody.layer.cornerRadius = 2.0 * scale;
@@ -1324,7 +1343,7 @@ static void PESStyleClose(UIButton* b)
 // to open a little panel with: HUD on/off, the control buttons' opacity, and the
 // ball's own opacity. Its position and the ball opacity are remembered.
 @interface PESQuickBall : UIView
-@property(nonatomic, copy) void (^onHudToggle)(BOOL on);
+@property(nonatomic, copy) void (^onHudToggle)(void);
 @property(nonatomic, copy) void (^onControlOpacity)(CGFloat a);
 @property(nonatomic, copy) void (^onHudOpacity)(CGFloat a);
 @end
@@ -1421,7 +1440,7 @@ static void PESStyleClose(UIButton* b)
     if (!parent) return;
     NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
 
-    const CGFloat W = 250, H = 230, pad = 14;
+    const CGFloat W = 250, H = 266, pad = 14;
     UIView* p = [[UIView alloc] initWithFrame:CGRectMake(0, 0, W, H)];
     p.backgroundColor = [PESThemeBG() colorWithAlphaComponent:0.96];
     p.layer.cornerRadius = 16;
@@ -1445,32 +1464,44 @@ static void PESStyleClose(UIButton* b)
     [hud addTarget:self action:@selector(hudChanged:) forControlEvents:UIControlEventValueChanged];
     [p addSubview:hud];
 
+    // Frame rate on/off, separate from the rest of the HUD
+    UILabel* fpsL = [self caption:PESTr(@"แสดง FPS")];
+    fpsL.frame = CGRectMake(pad, 76, 120, 26);
+    [p addSubview:fpsL];
+    UISwitch* fps = [[UISwitch alloc] init];
+    fps.on = PESHudShowsFPS();
+    fps.onTintColor = PESLime();
+    fps.transform = CGAffineTransformMakeScale(0.82, 0.82);
+    fps.frame = CGRectMake(W - pad - 52, 74, 52, 30);
+    [fps addTarget:self action:@selector(fpsChanged:) forControlEvents:UIControlEventValueChanged];
+    [p addSubview:fps];
+
     // Control-buttons opacity
     UILabel* c1 = [self caption:PESTr(@"ความทึบปุ่มบังคับ")];
-    c1.frame = CGRectMake(pad, 78, W - pad * 2, 18);
+    c1.frame = CGRectMake(pad, 114, W - pad * 2, 18);
     [p addSubview:c1];
     const CGFloat opac = [d objectForKey:@"opacity"]
         ? std::clamp<CGFloat>([[d stringForKey:@"opacity"] doubleValue], 0.2, 1.0) : 0.8;
     UISlider* s1 = [self sliderValue:opac action:@selector(controlOpacityChanged:)];
-    s1.frame = CGRectMake(pad, 98, W - pad * 2, 24);
+    s1.frame = CGRectMake(pad, 134, W - pad * 2, 24);
     [p addSubview:s1];
 
     // Ball opacity
     UILabel* c2 = [self caption:PESTr(@"ความทึบปุ่มลอย")];
-    c2.frame = CGRectMake(pad, 126, W - pad * 2, 18);
+    c2.frame = CGRectMake(pad, 162, W - pad * 2, 18);
     [p addSubview:c2];
     UISlider* s2 = [self sliderValue:self.alpha action:@selector(ballOpacityChanged:)];
-    s2.frame = CGRectMake(pad, 146, W - pad * 2, 24);
+    s2.frame = CGRectMake(pad, 182, W - pad * 2, 24);
     [p addSubview:s2];
 
     // HUD opacity (the same "hud_alpha" as Settings -> ความทึบ HUD)
     UILabel* c3 = [self caption:PESTr(@"ความทึบ HUD")];
-    c3.frame = CGRectMake(pad, 174, W - pad * 2, 18);
+    c3.frame = CGRectMake(pad, 210, W - pad * 2, 18);
     [p addSubview:c3];
     double hudA = [d objectForKey:@"hud_alpha"] ? [d doubleForKey:@"hud_alpha"] : 0.7;
     if (!std::isfinite(hudA)) hudA = 0.7;
     UISlider* s3 = [self sliderValue:std::clamp<CGFloat>(hudA, 0.2, 1.0) action:@selector(hudOpacityChanged:)];
-    s3.frame = CGRectMake(pad, 194, W - pad * 2, 24);
+    s3.frame = CGRectMake(pad, 230, W - pad * 2, 24);
     [p addSubview:s3];
 
     // Place the panel beside the ball, clamped to the parent.
@@ -1486,7 +1517,11 @@ static void PESStyleClose(UIButton* b)
 
 - (void)hudChanged:(UISwitch*)sw {
     [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:@"show_fps"];
-    if (self.onHudToggle) self.onHudToggle(sw.on);
+    if (self.onHudToggle) self.onHudToggle();
+}
+- (void)fpsChanged:(UISwitch*)sw {
+    [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:@"hud_fps"];
+    if (self.onHudToggle) self.onHudToggle();
 }
 - (void)controlOpacityChanged:(UISlider*)s {
     if (self.onControlOpacity) self.onControlOpacity(s.value);
@@ -2333,8 +2368,11 @@ static NSDictionary* PESFetchRanking(NSString* server)
     _ball.onHudOpacity = ^(CGFloat) {
         PESViewController* s = weakSelf; if (s) [s->_thermalHUD applySettings];
     };
-    _ball.onHudToggle = ^(BOOL on) {
-        PESViewController* s = weakSelf; if (s) s->_thermalHUD.hidden = !(on && g_started.load());
+    _ball.onHudToggle = ^{
+        PESViewController* s = weakSelf;
+        if (!s) return;
+        s->_thermalHUD.hidden = !(g_started.load() && (PESHudShowsFPS() || PESHudShowsDetails()));
+        [s viewDidLayoutSubviews];   // the frame's height follows what is shown
     };
     [_game addSubview:_ball];
 
@@ -2415,7 +2453,7 @@ static NSDictionary* PESFetchRanking(NSString* server)
             ? [NSUserDefaults.standardUserDefaults doubleForKey:@"hud_scale"] : 0.75;
         if (!std::isfinite(hudScale)) hudScale = 0.75;
         hudScale = MIN(1.0, MAX(0.4, hudScale));
-        const CGFloat hudW = 220.0 * scale * hudScale, hudH = 86.0 * scale * hudScale;
+        const CGFloat hudW = 220.0 * scale * hudScale, hudH = PESHudDesignHeight() * scale * hudScale;
         _thermalHUD.frame = CGRectMake([NSUserDefaults.standardUserDefaults boolForKey:@"fps_top_right"]
             ? w - safe.right - hudW - 8.0 * scale : MAX(4.0 * scale, safe.left - 18.0 * scale),
             edgeTop + 2.0 * scale, hudW, hudH);
@@ -4296,7 +4334,9 @@ static NSString* PESSizeText(unsigned long long n)
             @{@"key":@"online_probe", @"title":PESTr(@"ทดสอบออนไลน์ (เก็บ log)"), @"options":@[
                 @{@"title":PESTr(@"ปิด · เล่นปกติ"), @"value":@NO},
                 @{@"title":PESTr(@"เปิด · ให้เกมลองต่อเซิร์ฟเวอร์ แล้วเก็บ log"), @"value":@YES}]},
-            @{@"key":@"show_fps", @"title":PESTr(@"แสดง FPS"), @"options":@[
+            @{@"key":@"hud_fps", @"title":PESTr(@"แสดง FPS"), @"options":@[
+                @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]},
+            @{@"key":@"show_fps", @"title":PESTr(@"แสดง HUD"), @"options":@[
                 @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]},
             @{@"key":@"show_ball", @"title":PESTr(@"ปุ่มลูกบอลลอย ⚽"), @"options":@[
                 @{@"title":PESTr(@"เปิด · แสดงระหว่างเล่น"), @"value":@YES}, @{@"title":PESTr(@"ปิด · ซ่อนลูกบอล"), @"value":@NO}]},
@@ -4556,7 +4596,9 @@ static NSString* PESSizeText(unsigned long long n)
             @{@"key":@"online_probe", @"title":PESTr(@"ทดสอบออนไลน์ (เก็บ log)"), @"options":@[
                 @{@"title":PESTr(@"ปิด · เล่นปกติ"), @"value":@NO},
                 @{@"title":PESTr(@"เปิด · ให้เกมลองต่อเซิร์ฟเวอร์ แล้วเก็บ log"), @"value":@YES}]},
-            @{@"key":@"show_fps", @"title":PESTr(@"แสดง FPS"), @"options":@[
+            @{@"key":@"hud_fps", @"title":PESTr(@"แสดง FPS"), @"options":@[
+                @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]},
+            @{@"key":@"show_fps", @"title":PESTr(@"แสดง HUD"), @"options":@[
                 @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]},
             @{@"key":@"show_ball", @"title":PESTr(@"ปุ่มลูกบอลลอย ⚽"), @"options":@[
                 @{@"title":PESTr(@"เปิด · แสดงระหว่างเล่น"), @"value":@YES}, @{@"title":PESTr(@"ปิด · ซ่อนลูกบอล"), @"value":@NO}]},
@@ -4687,7 +4729,7 @@ static NSString* PESSizeText(unsigned long long n)
     if ([key isEqualToString:@"hud_fps_size"] || [key isEqualToString:@"hud_thermal_thickness"] ||
         [key isEqualToString:@"hud_alpha"])
         [_thermalHUD applySettings];
-    if ([key isEqualToString:@"fps_top_right"] || [key isEqualToString:@"show_fps"] ||
+    if ([key isEqualToString:@"fps_top_right"] || [key isEqualToString:@"show_fps"] || [key isEqualToString:@"hud_fps"] ||
         [key isEqualToString:@"hud_fps_size"] || [key isEqualToString:@"hud_thermal_thickness"] ||
         [key isEqualToString:@"hud_scale"] || [key isEqualToString:@"hud_alpha"])
         [self viewDidLayoutSubviews];
@@ -5870,7 +5912,7 @@ static NSString* PESSizeText(unsigned long long n)
             [self startWhenFilesAreThere];
         }
     }
-    if (_thermalHUD) _thermalHUD.hidden = !(g_started.load() && [NSUserDefaults.standardUserDefaults boolForKey:@"show_fps"]);
+    if (_thermalHUD) _thermalHUD.hidden = !(g_started.load() && (PESHudShowsFPS() || PESHudShowsDetails()));
     // The floating ball rides along during a running match and sits on top.
     if (_ball) {
         const BOOL showBall = g_started.load() && _playRequested && _statusGone &&
