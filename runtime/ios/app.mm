@@ -1961,6 +1961,14 @@ static NSDictionary* PESFetchRanking(NSString* server)
     _brand.minimumScaleFactor = 0.65;
     [_launcher addSubview:_brand];
 
+    // The build number, above the title, so any screenshot of the launcher shows it.
+    UILabel* buildTag = [[UILabel alloc] initWithFrame:CGRectZero];
+    buildTag.text = [NSString stringWithFormat:@"Build %@",
+        [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @"?"];
+    buildTag.textColor = PESLime();
+    buildTag.tag = 1707;
+    [_launcher addSubview:buildTag];
+
     UILabel* subtitle = [[UILabel alloc] initWithFrame:CGRectZero];
     subtitle.text = PESTr(@"Xbox 360 · iOS Native Port · ภาษาไทย");
     subtitle.textColor = [UIColor colorWithRed:0.80 green:0.93 blue:0.86 alpha:0.85];
@@ -2546,6 +2554,9 @@ static NSDictionary* PESFetchRanking(NSString* server)
 
     _brand.font = [UIFont systemFontOfSize:MIN(64.0, MAX(34.0, 54.0 * scale)) weight:UIFontWeightBlack];
     _brand.frame = CGRectMake(leftX, edgeTop + 22.0 * scale, leftW * 0.92, 58.0 * scale);
+    UILabel* buildTag = (UILabel*)[_launcher viewWithTag:1707];
+    buildTag.font = [UIFont systemFontOfSize:MAX(11.0, 14.0 * scale) weight:UIFontWeightBold];
+    buildTag.frame = CGRectMake(leftX + 2.0 * scale, edgeTop + 3.0 * scale, leftW * 0.5, 19.0 * scale);
     UIView* accent = [_launcher viewWithTag:1704];
     accent.frame = CGRectMake(leftX + 2.0 * scale, CGRectGetMaxY(_brand.frame) + 8.0 * scale, 72.0 * scale, 5.0 * scale);
     accent.layer.cornerRadius = 2.5 * scale;
