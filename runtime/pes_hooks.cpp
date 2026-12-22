@@ -11,7 +11,10 @@
 #include <ppc_config.h>
 #include <cstring>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <mutex>
+#include <set>
 #include <unordered_map>
 #include <string>
 #include "gpu/gpu.h"
@@ -644,6 +647,59 @@ PPC_FUNC(pes_handler_83353368)
 void pes17::FillHandlerSlots(uint8_t* base)
 {
     *(PPCFunc**)(base + guest::FunctionSlotOffset(0x83353368u, uint32_t(PPC_CODE_BASE))) = pes_handler_83353368;
+}
+
+// ---- the player database, for the online server -------------------------------
+// sub_82F9A590 keeps a table the title has read and unpacked from
+// common/etc/pesdb (r3 the loader: path at +4 as an MSVC string, record size at
+// +0x30; r4 the data, r5 its size). myClub's server has to name real coaches and
+// players, and which ones exist depends on the installed packs, so with the
+// online test on the tables it needs go to Logs/pes18-db.bin. That file is game
+// data: it stays on the phone unless its owner sends it.
+namespace
+{
+    void ExportTable(const std::string& path, uint32_t recordSize, const uint8_t* data, uint32_t size)
+    {
+        const std::string name = path.substr(path.find_last_of('/') + 1);
+        bool wanted = false;
+        for (const char* table : { "Coach", "Player", "PlayerAssignment", "Tactics", "TacticsFormation", "Team" })
+        {
+            const size_t n = std::strlen(table);
+            // The packs' own tables are the same names with a digit: Coach1.bin.
+            if (name.compare(0, n, table) != 0) continue;
+            const std::string rest = name.substr(n);
+            wanted |= rest == ".bin" || (rest.size() == 5 && rest[0] >= '1' && rest[0] <= '9' && rest.compare(1, 4, ".bin") == 0);
+        }
+        if (!wanted || !data || !size) return;
+
+        static std::mutex lock;
+        static std::set<std::string> written;
+        std::lock_guard guard(lock);
+        const bool first = written.empty();
+        if (!written.insert(path).second) return;
+        std::error_code ignored;
+        const auto folder = kernel::SaveRoot().parent_path() / "Logs";
+        std::filesystem::create_directories(folder, ignored);
+        std::ofstream out(folder / "pes18-db.bin", first ? std::ios::binary | std::ios::trunc : std::ios::binary | std::ios::app);
+        // One text line, then the table as the title holds it (big endian).
+        out << "table " << path << ' ' << recordSize << ' ' << size << '\n';
+        out.write(reinterpret_cast<const char*>(data), size);
+        LOGI("db: %s (%u records of %u bytes) %s", name.c_str(), recordSize ? size / recordSize : 0, recordSize,
+             out.good() ? "written to Logs/pes18-db.bin" : "could not be written");
+    }
+}
+
+GUEST_HOOK(82F9A590)
+{
+    if (kernel::OnlineProbe())
+    {
+        const uint32_t self = ctx.r3.u32, length = *GuestPtr<be32>(self + 0x14), capacity = *GuestPtr<be32>(self + 0x18);
+        const uint32_t text = capacity >= 16 ? uint32_t(*GuestPtr<be32>(self + 4)) : self + 4;
+        if (text && length < 0x200)
+            ExportTable(std::string(GuestPtr<const char>(text), length), *GuestPtr<be32>(self + 0x34),
+                        GuestPtr<const uint8_t>(ctx.r4.u32), ctx.r5.u32);
+    }
+    GUEST_ORIG(82F9A590)(ctx, base);
 }
 
 // ---- skipping replays ---------------------------------------------------------
