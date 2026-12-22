@@ -19,6 +19,7 @@
 // CMD_GET_SVRLIST (sub_83807248) copies it into a std::string; it read our first
 // guess, the integer 0, as nothing and stopped there.
 #include "gate_server.h"
+#include "server_link.h"
 #include "kernel.h"
 #include "../guest.h"
 #include "../log.h"
@@ -38,6 +39,7 @@
 #include <ctime>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -286,7 +288,7 @@ namespace
     {
         std::vector<uint8_t> in, out;
         uint32_t sequence = 0;
-        int remote = -1;                 // socket to the shared server, or -1: answer here
+        std::shared_ptr<gate::ServerLink> remote;   // to the shared server; none: answer here
         std::vector<uint8_t> fromServer; // the server's bytes, split into packets for the log
     };
 
@@ -483,7 +485,7 @@ namespace
         { Log(std::string("gate <- packet ") + head + ", not msgpack"); return; }
         if (!answer) { Log(std::string("gate -> (server) ") + Show(message)); return; }
         Log(std::string("gate <- [") + head + "] " + Show(message));
-        if (c.remote < 0) Answer(c, message);
+        if (!c.remote) Answer(c, message);
     }
 
     // Split a byte stream into whole packets (24-byte header + body) for Take.
@@ -514,7 +516,7 @@ namespace
         hints.ai_family = AF_UNSPEC;
         hints.ai_socktype = SOCK_STREAM;
         if (getaddrinfo(host.c_str(), port.c_str(), &hints, &found) != 0 || !found)
-        { Log("gate: can't find the server " + host + ", answering in the app"); return -1; }
+        { Log("gate: can't find the server " + host); return -1; }
         int fd = -1;
         for (addrinfo* a = found; a && fd < 0; a = a->ai_next)
         {
@@ -530,7 +532,7 @@ namespace
             if (::connect(fd, a->ai_addr, a->ai_addrlen) != 0) { ::close(fd); fd = -1; }
         }
         freeaddrinfo(found);
-        if (fd < 0) { Log("gate: can't reach the server " + host + ":" + port + ", answering in the app"); return -1; }
+        if (fd < 0) { Log("gate: can't reach the server " + host + ":" + port); return -1; }
         fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK);
         Log("gate: connected to the server " + host + ":" + port);
         return fd;
@@ -539,26 +541,12 @@ namespace
     // Move whatever the server has sent into the title's queue.
     void PullRemote(Connection& c)
     {
-        if (c.remote < 0) return;
-        uint8_t buffer[16384];
-        for (;;)
-        {
-            const ssize_t n = ::recv(c.remote, buffer, sizeof buffer, 0);
-            if (n > 0)
-            {
-                c.out.insert(c.out.end(), buffer, buffer + n);
-                c.fromServer.insert(c.fromServer.end(), buffer, buffer + n);
-                Packets(c, c.fromServer, false);
-                continue;
-            }
-            if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK))
-            {
-                Log("gate: the server closed the connection");
-                ::close(c.remote);
-                c.remote = -2;   // stays "remote" so the app doesn't start answering mid-session
-            }
-            return;
-        }
+        if (!c.remote) return;
+        const std::vector<uint8_t> bytes = c.remote->Take();
+        if (bytes.empty()) return;
+        c.out.insert(c.out.end(), bytes.begin(), bytes.end());
+        c.fromServer.insert(c.fromServer.end(), bytes.begin(), bytes.end());
+        Packets(c, c.fromServer, false);
     }
 }
 
@@ -576,7 +564,8 @@ void gate::Connected(uint32_t socket)
 {
     std::lock_guard g(g_lock);
     Connection c;
-    c.remote = ConnectRemote();
+    if (const int fd = ConnectRemote(); fd >= 0)
+        c.remote = gate::ServerLink::Start(fd, ConnectRemote, [](const char* line) { Log(line); });
     g_connections[socket] = std::move(c);
 }
 
@@ -585,7 +574,7 @@ void gate::Closed(uint32_t socket)
     std::lock_guard g(g_lock);
     auto it = g_connections.find(socket);
     if (it == g_connections.end()) return;
-    if (it->second.remote >= 0) ::close(it->second.remote);
+    if (it->second.remote) it->second.remote->Close();
     g_connections.erase(it);
 }
 
@@ -595,17 +584,7 @@ void gate::Sent(uint32_t socket, const uint8_t* data, uint32_t length)
     auto it = g_connections.find(socket);
     if (it == g_connections.end()) return;
     Connection& c = it->second;
-    if (c.remote >= 0)
-    {
-        for (uint32_t done = 0; done < length;)
-        {
-            const ssize_t n = ::send(c.remote, data + done, length - done, 0);
-            if (n > 0) { done += uint32_t(n); continue; }
-            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) { usleep(1000); continue; }
-            Log("gate: sending to the server failed");
-            break;
-        }
-    }
+    if (c.remote) c.remote->Send(data, length);
     c.in.insert(c.in.end(), data, data + length);
     Packets(c, c.in, true);
 }
