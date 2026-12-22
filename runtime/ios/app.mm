@@ -1557,7 +1557,8 @@ static CGFloat PESHudDesignHeight() {
 // plain HTTP on its game port: GET /ranking gives the players by division, season points
 // and wins. A bare socket rather than NSURLSession: the server has no TLS, and App
 // Transport Security refuses plain http for URL loading.
-static NSDictionary* PESFetchRanking(NSString* server)
+// GET /me and /name (with this phone's account) show and name its own player.
+static NSDictionary* PESServerGet(NSString* server, NSString* path)
 {
     std::string host = server.UTF8String, port = "27000";
     const size_t colon = host.rfind(':');
@@ -1579,7 +1580,7 @@ static NSDictionary* PESFetchRanking(NSString* server)
     }
     freeaddrinfo(found);
     if (fd < 0) return nil;
-    const std::string request = "GET /ranking HTTP/1.0\r\nHost: " + host + "\r\n\r\n";
+    const std::string request = "GET " + std::string(path.UTF8String) + " HTTP/1.0\r\nHost: " + host + "\r\n\r\n";
     send(fd, request.data(), request.size(), 0);
     std::string reply;
     char buffer[8192];
@@ -1593,6 +1594,19 @@ static NSDictionary* PESFetchRanking(NSString* server)
     return [parsed isKindOfClass:NSDictionary.class] ? parsed : nil;
 }
 
+// The username the title signs in to the server with: the first profile's number
+// (signin.cpp, saves/profiles.txt) as an online XUID. nil before the first start of the game.
+static NSString* PESOnlineAccount()
+{
+    NSString* docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    std::ifstream in([docs stringByAppendingPathComponent:@"saves/profiles.txt"].fileSystemRepresentation);
+    for (std::string line; std::getline(in, line);)
+        if (line.rfind("first ", 0) == 0)
+            if (const uint64_t id = std::strtoull(line.c_str() + 6, nullptr, 16))
+                return [NSString stringWithFormat:@"%llx", 0x0009000000000000ull | (id & 0xFFFFFFFFFFFFull)];
+    return nil;
+}
+
 @interface PESRankingViewController : UIViewController
 @end
 
@@ -1600,6 +1614,9 @@ static NSDictionary* PESFetchRanking(NSString* server)
 {
     UIStackView* _rows;
     UILabel* _note;
+    UILabel* _me;
+    UIButton* _rename;
+    NSString* _myName;
 }
 
 - (void)viewDidLoad
@@ -1625,12 +1642,26 @@ static NSDictionary* PESFetchRanking(NSString* server)
     _note.textColor = [UIColor colorWithWhite:1 alpha:0.6];
     _note.font = [UIFont systemFontOfSize:13];
     _note.numberOfLines = 0;
+    // This phone's own player, and the way to name it.
+    _me = [UILabel new];
+    _me.textColor = PESLime();
+    _me.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    _me.numberOfLines = 0;
+    _rename = [UIButton buttonWithType:UIButtonTypeSystem];
+    [_rename setTitle:PESTr(@"✏️ ตั้งชื่อ") forState:UIControlStateNormal];
+    _rename.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightBold];
+    _rename.hidden = YES;
+    [_rename setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [_rename setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [_rename addTarget:self action:@selector(askName) forControlEvents:UIControlEventTouchUpInside];
+    UIStackView* mine = [[UIStackView alloc] initWithArrangedSubviews:@[ _me, _rename ]];
+    mine.spacing = 12;
     _rows = [UIStackView new];
     _rows.axis = UILayoutConstraintAxisVertical;
     _rows.spacing = 4;
     UIScrollView* scroll = [UIScrollView new];
     [scroll addSubview:_rows];
-    UIStackView* page = [[UIStackView alloc] initWithArrangedSubviews:@[ top, _note, scroll ]];
+    UIStackView* page = [[UIStackView alloc] initWithArrangedSubviews:@[ top, mine, _note, scroll ]];
     page.axis = UILayoutConstraintAxisVertical;
     page.spacing = 10;
     page.translatesAutoresizingMaskIntoConstraints = NO;
@@ -1688,8 +1719,69 @@ static NSDictionary* PESFetchRanking(NSString* server)
     if (!server.length) { _note.text = PESTr(@"ยังไม่มีเซิร์ฟเวอร์ออนไลน์"); return; }
     __weak PESRankingViewController* weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        NSDictionary* result = PESFetchRanking(server);
-        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf show:result]; });
+        NSDictionary* result = PESServerGet(server, @"/ranking");
+        NSString* account = PESOnlineAccount();
+        NSDictionary* mine = result && account ? PESServerGet(server, [@"/me?account=" stringByAppendingString:account]) : nil;
+        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf show:result]; [weakSelf showMine:mine account:account]; });
+    });
+}
+
+- (void)showMine:(NSDictionary*)reply account:(NSString*)account
+{
+    if (!account) { _me.text = PESTr(@"เปิดเกมสักครั้งก่อน แล้วค่อยกลับมาตั้งชื่อที่นี่"); _rename.hidden = YES; return; }
+    _rename.hidden = reply == nil;   // no answer, or a server too old to know names
+    NSDictionary* p = [reply[@"player"] isKindOfClass:NSDictionary.class] ? reply[@"player"] : nil;
+    _myName = [p[@"name"] isKindOfClass:NSString.class] ? p[@"name"] : nil;
+    if (!reply) _me.text = nil;
+    else if (!p) _me.text = PESTr(@"คุณยังไม่มีชื่อออนไลน์");
+    else _me.text = [NSString stringWithFormat:PESTr(@"คุณ: %@ · ดิวิชั่น %@ · %@ แต้ม · GP %@ · เหรียญ %@"),
+                     _myName ?: @"-", p[@"division"] ?: @10, p[@"points"] ?: @0, p[@"gp"] ?: @0, p[@"coins"] ?: @0];
+}
+
+- (void)askName
+{
+    UIAlertController* alert = [UIAlertController alertControllerWithTitle:PESTr(@"ตั้งชื่อออนไลน์")
+        message:PESTr(@"ภาษาอังกฤษหรือตัวเลข 3-15 ตัว ชื่อนี้ขึ้นในเกมและหน้าอันดับ") preferredStyle:UIAlertControllerStyleAlert];
+    NSString* now = [_myName hasPrefix:@"PES Player"] ? nil : _myName;
+    [alert addTextFieldWithConfigurationHandler:^(UITextField* field) {
+        field.text = now;
+        field.placeholder = @"ToTo99";
+        field.keyboardType = UIKeyboardTypeASCIICapable;
+        field.autocorrectionType = UITextAutocorrectionTypeNo;
+    }];
+    __weak UIAlertController* weakAlert = alert;
+    __weak PESRankingViewController* weakSelf = self;
+    [alert addAction:[UIAlertAction actionWithTitle:PESTr(@"ยกเลิก") style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:PESTr(@"ตกลง") style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+        [weakSelf sendName:weakAlert.textFields.firstObject.text ?: @""];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)sendName:(NSString*)name
+{
+    NSString* server = [NSUserDefaults.standardUserDefaults stringForKey:@"online_server"];
+    NSString* account = PESOnlineAccount();
+    NSString* safe = [name stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.alphanumericCharacterSet];
+    if (!server.length || !account || !safe) return;
+    _rename.enabled = NO;
+    __weak PESRankingViewController* weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSDictionary* reply = PESServerGet(server, [NSString stringWithFormat:@"/name?account=%@&name=%@", account, safe]);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            PESRankingViewController* me = weakSelf;
+            if (!me) return;
+            me->_rename.enabled = YES;
+            NSString* error = [reply[@"error"] isKindOfClass:NSString.class] ? reply[@"error"] : nil;
+            if (reply && !error.length) { [me load]; return; }
+            NSString* why = !reply ? PESTr(@"ต่อเซิร์ฟเวอร์ไม่ได้ ลองใหม่อีกครั้ง")
+                : [error isEqualToString:@"taken"] ? PESTr(@"ชื่อนี้มีคนใช้แล้ว ลองชื่ออื่น")
+                : PESTr(@"ชื่อใช้ไม่ได้ ใช้ภาษาอังกฤษหรือตัวเลข 3-15 ตัว");
+            UIAlertController* alert = [UIAlertController alertControllerWithTitle:PESTr(@"ตั้งชื่อออนไลน์") message:why
+                                                                    preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:PESTr(@"ตกลง") style:UIAlertActionStyleDefault handler:nil]];
+            [me presentViewController:alert animated:YES completion:nil];
+        });
     });
 }
 
