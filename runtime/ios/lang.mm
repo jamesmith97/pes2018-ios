@@ -245,6 +245,7 @@ NSString* PESTr(NSString* thai)
         @"ประหยัด · 960 × 540": @"Saver · 960 × 540",
         @"อัตราส่วนเต็มจอ": @"Full-screen aspect ratio",
         @"เปิด": @"On",
+        @"แชทในเกม 💬": @"In-game chat 💬",
         @"แจ้งเตือนแชทระหว่างเตะ": @"Chat banners during matches",
         @"กราฟิก": @"Graphics",
         @"FXAA ลบขอบหยักเพิ่ม (ใช้คู่กับ 4× ได้)": @"FXAA extra edge smoothing (works with 4×)",

@@ -500,7 +500,7 @@ namespace
                                @"hud_scale": @"0.75", @"hud_alpha": @"0.7",
                                @"opacity": @"0.8", @"set_piece_button": @YES, @"pause_on_leave": @YES,
                                @"finder": @NO, @"auto_labels": @YES, @"dynamic_res": @NO, @"crowd": @YES, @"launcher_music": @YES, @"quality_preset": @"medium",
-                               @"fxaa": @NO, @"chat_match_banner": @YES, @"app_language": @"th", @"shadow_quality": @"normal", @"texture_detail": @"normal",
+                               @"fxaa": @NO, @"chat_match_banner": @YES, @"chat_in_match": @YES, @"app_language": @"th", @"shadow_quality": @"normal", @"texture_detail": @"normal",
                                @"ring_always": @YES, @"stick_fixed": @NO, @"my_team": @"home", @"button_type": @"type1" }];
 
         AutoQualityPreset();
@@ -1440,7 +1440,7 @@ static CGFloat PESHudDesignHeight() {
     if (!parent) return;
     NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
 
-    const CGFloat W = 250, H = 266, pad = 14;
+    const CGFloat W = 250, H = 302, pad = 14;
     UIView* p = [[UIView alloc] initWithFrame:CGRectMake(0, 0, W, H)];
     p.backgroundColor = [PESThemeBG() colorWithAlphaComponent:0.96];
     p.layer.cornerRadius = 16;
@@ -1476,32 +1476,44 @@ static CGFloat PESHudDesignHeight() {
     [fps addTarget:self action:@selector(fpsChanged:) forControlEvents:UIControlEventValueChanged];
     [p addSubview:fps];
 
+    // The 💬 over the game, on/off
+    UILabel* chatL = [self caption:PESTr(@"แชทในเกม 💬")];
+    chatL.frame = CGRectMake(pad, 112, 140, 26);
+    [p addSubview:chatL];
+    UISwitch* chat = [[UISwitch alloc] init];
+    chat.on = [d boolForKey:@"chat_in_match"];
+    chat.onTintColor = PESLime();
+    chat.transform = CGAffineTransformMakeScale(0.82, 0.82);
+    chat.frame = CGRectMake(W - pad - 52, 110, 52, 30);
+    [chat addTarget:self action:@selector(chatChanged:) forControlEvents:UIControlEventValueChanged];
+    [p addSubview:chat];
+
     // Control-buttons opacity
     UILabel* c1 = [self caption:PESTr(@"ความทึบปุ่มบังคับ")];
-    c1.frame = CGRectMake(pad, 114, W - pad * 2, 18);
+    c1.frame = CGRectMake(pad, 150, W - pad * 2, 18);
     [p addSubview:c1];
     const CGFloat opac = [d objectForKey:@"opacity"]
         ? std::clamp<CGFloat>([[d stringForKey:@"opacity"] doubleValue], 0.2, 1.0) : 0.8;
     UISlider* s1 = [self sliderValue:opac action:@selector(controlOpacityChanged:)];
-    s1.frame = CGRectMake(pad, 134, W - pad * 2, 24);
+    s1.frame = CGRectMake(pad, 170, W - pad * 2, 24);
     [p addSubview:s1];
 
     // Ball opacity
     UILabel* c2 = [self caption:PESTr(@"ความทึบปุ่มลอย")];
-    c2.frame = CGRectMake(pad, 162, W - pad * 2, 18);
+    c2.frame = CGRectMake(pad, 198, W - pad * 2, 18);
     [p addSubview:c2];
     UISlider* s2 = [self sliderValue:self.alpha action:@selector(ballOpacityChanged:)];
-    s2.frame = CGRectMake(pad, 182, W - pad * 2, 24);
+    s2.frame = CGRectMake(pad, 218, W - pad * 2, 24);
     [p addSubview:s2];
 
     // HUD opacity (the same "hud_alpha" as Settings -> ความทึบ HUD)
     UILabel* c3 = [self caption:PESTr(@"ความทึบ HUD")];
-    c3.frame = CGRectMake(pad, 210, W - pad * 2, 18);
+    c3.frame = CGRectMake(pad, 246, W - pad * 2, 18);
     [p addSubview:c3];
     double hudA = [d objectForKey:@"hud_alpha"] ? [d doubleForKey:@"hud_alpha"] : 0.7;
     if (!std::isfinite(hudA)) hudA = 0.7;
     UISlider* s3 = [self sliderValue:std::clamp<CGFloat>(hudA, 0.2, 1.0) action:@selector(hudOpacityChanged:)];
-    s3.frame = CGRectMake(pad, 230, W - pad * 2, 24);
+    s3.frame = CGRectMake(pad, 266, W - pad * 2, 24);
     [p addSubview:s3];
 
     // Place the panel beside the ball, clamped to the parent.
@@ -1522,6 +1534,9 @@ static CGFloat PESHudDesignHeight() {
 - (void)fpsChanged:(UISwitch*)sw {
     [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:@"hud_fps"];
     if (self.onHudToggle) self.onHudToggle();
+}
+- (void)chatChanged:(UISwitch*)sw {   // the frame tick shows or hides the button
+    [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:@"chat_in_match"];
 }
 - (void)controlOpacityChanged:(UISlider*)s {
     if (self.onControlOpacity) self.onControlOpacity(s.value);
@@ -1750,6 +1765,9 @@ static NSDictionary* PESFetchRanking(NSString* server)
     UILabel* _chatBadge;       // red count of unread chat messages on the 💬
     UILabel* _chatToast;       // the newest unread message, shown for a few seconds
     UILabel* _chatBanner;      // the same over the game during a match
+    UIButton* _gameChatButton; // 💬 over the running game, on/off in the ⚽ quick menu ("chat_in_match")
+    UILabel* _gameChatBadge;   // its unread count
+    bool _gameChatDragging, _gameChatShown;
     NSTimer* _chatTimer;       // checks the chat every 20 s while the launcher shows
     bool _chatChecking;
     UILabel* _playersLabel;    // how many devices have opened the app
@@ -2376,6 +2394,29 @@ static NSDictionary* PESFetchRanking(NSString* server)
     };
     [_game addSubview:_ball];
 
+    // The chat over the running game: a 💬 of its own, dragged anywhere.
+    _gameChatButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [_gameChatButton setTitle:@"💬" forState:UIControlStateNormal];
+    _gameChatButton.titleLabel.font = [UIFont systemFontOfSize:21];
+    _gameChatButton.backgroundColor = [UIColor colorWithRed:0.07 green:0.09 blue:0.08 alpha:0.7];
+    _gameChatButton.layer.borderWidth = 1.5;
+    _gameChatButton.layer.borderColor = PESLime().CGColor;
+    _gameChatButton.layer.cornerRadius = 22;
+    _gameChatButton.bounds = CGRectMake(0, 0, 44, 44);
+    _gameChatButton.hidden = YES;
+    [_gameChatButton addTarget:self action:@selector(openGameChat) forControlEvents:UIControlEventTouchUpInside];
+    [_gameChatButton addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(gameChatDragged:)]];
+    _gameChatBadge = [UILabel new];
+    _gameChatBadge.backgroundColor = UIColor.systemRedColor;
+    _gameChatBadge.textColor = UIColor.whiteColor;
+    _gameChatBadge.textAlignment = NSTextAlignmentCenter;
+    _gameChatBadge.font = [UIFont systemFontOfSize:12 weight:UIFontWeightBold];
+    _gameChatBadge.layer.cornerRadius = 10;
+    _gameChatBadge.clipsToBounds = YES;
+    _gameChatBadge.hidden = YES;
+    [_gameChatButton addSubview:_gameChatBadge];
+    [_game addSubview:_gameChatButton];
+
     // When a TV is plugged in over HDMI, the game moves to the TV and the phone
     // becomes the gamepad: keep the touch controls, and cover the (now blank)
     // game view with a "playing on TV" note.
@@ -2471,6 +2512,15 @@ static NSDictionary* PESFetchRanking(NSString* server)
         CGFloat cx = std::clamp<CGFloat>(w * fx, ballD * 0.5, w - ballD * 0.5);
         CGFloat cy = std::clamp<CGFloat>(h * fy, ballD * 0.5, h - ballD * 0.5);
         _ball.center = CGPointMake(cx, cy);
+    }
+    // The game's 💬: where the player left it, or the left edge between the
+    // shoulder buttons and the stick, which no control uses.
+    if (!_gameChatDragging) {
+        NSUserDefaults* dd = NSUserDefaults.standardUserDefaults;
+        const CGPoint c = [dd objectForKey:@"game_chat_x"] && [dd objectForKey:@"game_chat_y"]
+            ? CGPointMake([dd doubleForKey:@"game_chat_x"] * w, [dd doubleForKey:@"game_chat_y"] * h)
+            : CGPointMake(0, h * 0.42);
+        _gameChatButton.center = [self gameChatClamp:c];
     }
 
     // Two columns: title, PLAY and the menu on the left; the game-status card on the right.
@@ -4275,6 +4325,8 @@ static NSString* PESSizeText(unsigned long long n)
                 @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]},
             @{@"key":@"app_language", @"title":PESTr(@"ภาษา / Language"), @"options":@[
                 @{@"title":PESTr(@"ภาษาไทย"), @"value":@"th"}, @{@"title":@"English", @"value":@"en"}]},
+            @{@"key":@"chat_in_match", @"title":PESTr(@"แชทในเกม 💬"), @"options":@[
+                @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]},
             @{@"key":@"chat_match_banner", @"title":PESTr(@"แจ้งเตือนแชทระหว่างเตะ"), @"options":@[
                 @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]}
         ];
@@ -4537,6 +4589,8 @@ static NSString* PESSizeText(unsigned long long n)
                 @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]},
             @{@"key":@"app_language", @"title":PESTr(@"ภาษา / Language"), @"options":@[
                 @{@"title":PESTr(@"ภาษาไทย"), @"value":@"th"}, @{@"title":@"English", @"value":@"en"}]},
+            @{@"key":@"chat_in_match", @"title":PESTr(@"แชทในเกม 💬"), @"options":@[
+                @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]},
             @{@"key":@"chat_match_banner", @"title":PESTr(@"แจ้งเตือนแชทระหว่างเตะ"), @"options":@[
                 @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]}
         ];
@@ -5120,10 +5174,10 @@ static NSString* PESSizeText(unsigned long long n)
 {
     if (_chatChecking || !_launcher || self.presentedViewController ||
         UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
-    // In a match the 💬 is hidden: new messages show as a banner over the game instead.
+    // Over the game: a count on the game's own 💬, and a banner if those are on.
     const BOOL inMatch = _launcher.hidden;
-    if (inMatch && !(g_started.load() && PESChatNotifyOn() &&
-                     [NSUserDefaults.standardUserDefaults boolForKey:@"chat_match_banner"])) return;
+    if (inMatch && !(g_started.load() && [NSUserDefaults.standardUserDefaults boolForKey:@"chat_in_match"])) return;
+    const BOOL banner = inMatch && PESChatNotifyOn() && [NSUserDefaults.standardUserDefaults boolForKey:@"chat_match_banner"];
     NSString* server = _statsURL.length ? _statsURL : [NSUserDefaults.standardUserDefaults stringForKey:@"stats_url"];
     if (!server.length) return;
     NSUserDefaults* ud = NSUserDefaults.standardUserDefaults;
@@ -5143,10 +5197,10 @@ static NSString* PESSizeText(unsigned long long n)
             s->_chatChecking = false;
             NSArray* list = [obj isKindOfClass:NSDictionary.class] ? obj[@"messages"] : nil;
             if (![list isKindOfClass:NSArray.class] || !list.count) return;
-            NSArray<NSDictionary*>* fresh = PESChatTakeUnnotified(list);   // so the background doesn't repeat them
-            if (inMatch) {
-                if (fresh.count) [s showChatBanner:fresh.lastObject count:fresh.count];
-                return;
+            if (s.presentedViewController) return;   // the chat was opened meanwhile
+            if (!inMatch || banner) {
+                NSArray<NSDictionary*>* fresh = PESChatTakeUnnotified(list);   // so the background doesn't repeat them
+                if (banner && fresh.count) [s showChatBanner:fresh.lastObject count:fresh.count];
             }
             long long newest = seen;
             NSDictionary* last = nil;
@@ -5164,7 +5218,8 @@ static NSString* PESSizeText(unsigned long long n)
                 return;
             }
             if (!unread) { [ud setDouble:(double)newest forKey:@"chat_last_seen"]; return; }
-            [s showChatUnread:unread newest:last];
+            if (inMatch) [s showGameChatUnread:unread];
+            else [s showChatUnread:unread newest:last];
         });
     }] resume];
 }
@@ -5244,6 +5299,59 @@ static NSString* PESSizeText(unsigned long long n)
     PESRankingViewController* page = [PESRankingViewController new];
     page.modalPresentationStyle = UIModalPresentationFullScreen;
     [self presentViewController:page animated:YES completion:nil];
+}
+
+// ---- the chat over the running game -------------------------------------------------
+- (CGPoint)gameChatClamp:(CGPoint)c
+{
+    const CGRect b = _game.bounds;
+    const UIEdgeInsets safe = _game.safeAreaInsets;
+    const CGFloat r = 22.0 + 6.0;
+    c.x = MAX(safe.left + r, MIN(b.size.width - safe.right - r, c.x));
+    c.y = MAX(r, MIN(b.size.height - r, c.y));
+    return c;
+}
+
+- (void)gameChatDragged:(UIPanGestureRecognizer*)pan
+{
+    if (pan.state == UIGestureRecognizerStateBegan) _gameChatDragging = true;
+    const CGPoint t = [pan translationInView:_game];
+    [pan setTranslation:CGPointZero inView:_game];
+    _gameChatButton.center = [self gameChatClamp:CGPointMake(_gameChatButton.center.x + t.x, _gameChatButton.center.y + t.y)];
+    if (pan.state == UIGestureRecognizerStateEnded || pan.state == UIGestureRecognizerStateCancelled ||
+        pan.state == UIGestureRecognizerStateFailed) {
+        const CGSize size = _game.bounds.size;
+        if (size.width > 0 && size.height > 0) {
+            NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
+            [d setDouble:_gameChatButton.center.x / size.width forKey:@"game_chat_x"];
+            [d setDouble:_gameChatButton.center.y / size.height forKey:@"game_chat_y"];
+        }
+        _gameChatDragging = false;
+    }
+}
+
+- (void)showGameChatUnread:(NSInteger)unread
+{
+    _gameChatBadge.text = unread > 99 ? @"99+" : [NSString stringWithFormat:@"%ld", (long)unread];
+    const CGFloat w = MAX(20.0, ceil([_gameChatBadge sizeThatFits:CGSizeMake(60, 20)].width) + 10.0);
+    _gameChatBadge.frame = CGRectMake(44.0 - w + 6.0, -6.0, w, 20.0);
+    _gameChatBadge.hidden = NO;
+}
+
+// The chat beside the picture. With the ball in play the game is put on its own
+// pause menu first, as when the player leaves the app (see
+// applicationWillResignActive for why only then).
+- (void)openGameChat
+{
+    if (self.presentedViewController) return;
+    NSString* server = _statsURL.length ? _statsURL : [NSUserDefaults.standardUserDefaults stringForKey:@"stats_url"];
+    if (!server.length) return;
+    _gameChatBadge.hidden = YES;
+    if ([NSUserDefaults.standardUserDefaults boolForKey:@"pause_on_leave"] && ios::possession::Mine(true) >= 0)
+        [PESTouchControls tapStart];
+    PESChatViewController* chat = [[PESChatViewController alloc] initWithServer:server device:PESKeyDeviceId()];
+    chat.overGame = YES;
+    [self presentViewController:chat animated:YES completion:nil];
 }
 
 - (void)openChat
@@ -5923,6 +6031,18 @@ static NSString* PESSizeText(unsigned long long n)
         // dragging the ball stutter.
         if (showBall && !_ballShown) [_game bringSubviewToFront:_ball];
         _ballShown = showBall;
+    }
+    if (_gameChatButton) {
+        const BOOL show = g_started.load() && _playRequested && _statusGone &&
+                          [NSUserDefaults.standardUserDefaults boolForKey:@"chat_in_match"];
+        if (_gameChatButton.hidden != !show) _gameChatButton.hidden = !show;
+        if (show && !_gameChatShown) {
+            // Under the ball, so its open menu is never covered.
+            [_game insertSubview:_gameChatButton belowSubview:_ball];
+            [self checkChat];
+        }
+        _gameChatShown = show;
+        if (_ball && _gameChatButton.alpha != _ball.alpha) _gameChatButton.alpha = _ball.alpha;   // one opacity for both
     }
     if (_thermalHUD && g_started.load() && CACurrentMediaTime() - _fpsShown > 0.5)
     {

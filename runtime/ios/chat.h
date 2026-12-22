@@ -8,6 +8,8 @@
                                                  UIDocumentPickerDelegate>
 // The worker's address without a trailing slash, and this device's id (32 hex).
 - (instancetype)initWithServer:(NSString*)server device:(NSString*)device;
+// Opened during a match: a panel on the right that leaves the picture in view.
+@property(nonatomic) BOOL overGame;
 @end
 
 // Chat notifications. Sideloaded apps can't get real push (that needs a paid

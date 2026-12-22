@@ -111,7 +111,14 @@ namespace
 - (void)viewDidLoad
 {
     [super viewDidLoad];
-    self.view.backgroundColor = [UIColor colorWithWhite:0 alpha:0.55];
+    self.view.backgroundColor = [UIColor colorWithWhite:0 alpha:_overGame ? 0.0 : 0.55];
+    if (_overGame) {   // a tap on the picture closes the panel
+        UIButton* outside = [UIButton buttonWithType:UIButtonTypeCustom];
+        outside.frame = self.view.bounds;
+        outside.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [outside addTarget:self action:@selector(outsideTapped) forControlEvents:UIControlEventTouchUpInside];
+        [self.view addSubview:outside];
+    }
 
     UIView* card = [UIView new];
     card.translatesAutoresizingMaskIntoConstraints = NO;
@@ -119,6 +126,7 @@ namespace
     card.layer.cornerRadius = 18;
     card.layer.borderWidth = 1;
     card.layer.borderColor = [Lime() colorWithAlphaComponent:0.4].CGColor;
+    if (_overGame) card.backgroundColor = [card.backgroundColor colorWithAlphaComponent:0.88];
     [self.view addSubview:card];
 
     UILabel* title = [UILabel new];
@@ -134,6 +142,8 @@ namespace
     _online.translatesAutoresizingMaskIntoConstraints = NO;
     _online.textColor = [UIColor colorWithWhite:1 alpha:0.7];
     _online.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+    // On the narrow panel over the game this gives way before the buttons do.
+    [_online setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
     [card addSubview:_online];
 
     UIButton* nameButton = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -236,12 +246,14 @@ namespace
     [NSLayoutConstraint activateConstraints:@[
         [card.topAnchor constraintEqualToAnchor:safe.topAnchor constant:8],
         _bottom,
-        [card.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
-        [card.widthAnchor constraintEqualToAnchor:safe.widthAnchor multiplier:0.7],
+        _overGame ? [card.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-4]
+                  : [card.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
+        [card.widthAnchor constraintEqualToAnchor:safe.widthAnchor multiplier:_overGame ? 0.55 : 0.7],
         [title.topAnchor constraintEqualToAnchor:card.topAnchor constant:12],
         [title.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16],
         [_online.leadingAnchor constraintEqualToAnchor:title.trailingAnchor constant:12],
         [_online.lastBaselineAnchor constraintEqualToAnchor:title.lastBaselineAnchor],
+        [_online.trailingAnchor constraintLessThanOrEqualToAnchor:_bell.leadingAnchor constant:-8],
         [close.centerYAnchor constraintEqualToAnchor:title.centerYAnchor],
         [close.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16],
         [nameButton.centerYAnchor constraintEqualToAnchor:title.centerYAnchor],
@@ -294,6 +306,13 @@ namespace
     [super viewWillDisappear:animated];
     [_timer invalidate];
     _timer = nil;
+}
+
+// The first tap puts the keyboard away, the next one closes the chat.
+- (void)outsideTapped
+{
+    if (_field.isFirstResponder) [_field resignFirstResponder];
+    else [self closeTapped];
 }
 
 - (void)closeTapped
