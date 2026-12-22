@@ -62,8 +62,16 @@ namespace
             return std::exchange(in_, {});
         }
         void Close() override { closing_ = true; }
+        bool Ended() const override { return ended_; }
 
         void Run()
+        {
+            Carry();
+            ended_ = true;
+        }
+
+    private:
+        void Carry()
         {
             Mode mode = g_plainServer ? Mode::Plain : Hello();
             if (mode == Mode::Unknown)
@@ -101,7 +109,6 @@ namespace
             Drop();
         }
 
-    private:
         enum class Mode { Carried, Gone, Unknown, Plain };
 
         void Drop() { if (fd_ >= 0) ::close(fd_); fd_ = -1; }
@@ -277,7 +284,7 @@ namespace
         Logger log_;
         uint8_t token_[16];
         bool begun_ = false;
-        std::atomic<bool> closing_{ false };
+        std::atomic<bool> closing_{ false }, ended_{ false };
         std::vector<uint8_t> wire_;               // read, not split into frames yet
         uint64_t received_ = 0;                   // of the server's bytes
         std::mutex lock_;                         // the next four

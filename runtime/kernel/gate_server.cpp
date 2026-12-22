@@ -595,7 +595,8 @@ bool gate::Readable(uint32_t socket)
     auto it = g_connections.find(socket);
     if (it == g_connections.end()) return false;
     PullRemote(it->second);
-    return !it->second.out.empty();
+    // A closed connection reads as ready too: its recv then says so.
+    return !it->second.out.empty() || (it->second.remote && it->second.remote->Ended());
 }
 
 int gate::Receive(uint32_t socket, uint8_t* out, uint32_t max)
@@ -603,8 +604,12 @@ int gate::Receive(uint32_t socket, uint8_t* out, uint32_t max)
     std::lock_guard g(g_lock);
     auto it = g_connections.find(socket);
     if (it == g_connections.end()) return -1;
+    // Asked before the last bytes are taken, so that none is lost behind the end.
+    const bool ended = it->second.remote && it->second.remote->Ended();
     PullRemote(it->second);
-    if (it->second.out.empty()) return -1;
+    // 0 is "the server closed the connection": the title gives up and signs in again. It
+    // used to hear nothing and wait for its own timeout (a server restart while playing).
+    if (it->second.out.empty()) return ended ? 0 : -1;
     auto& q = it->second.out;
     const uint32_t n = std::min<uint32_t>(max, uint32_t(q.size()));
     std::memcpy(out, q.data(), n);

@@ -32,6 +32,7 @@ namespace gate
 
         virtual void Send(const uint8_t* data, size_t length) = 0;
         virtual std::vector<uint8_t> Take() = 0;   // what has arrived since the last call
+        virtual bool Ended() const = 0;            // the session is over and not by Close: nothing more arrives
         virtual void Close() = 0;                  // sends what is waiting, then ends
     };
 }
