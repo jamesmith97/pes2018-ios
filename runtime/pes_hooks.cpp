@@ -723,6 +723,21 @@ GUEST_HOOK(82F9A590)
     GUEST_ORIG(82F9A590)(ctx, base);
 }
 
+// ---- coach pictures ------------------------------------------------------------
+// 82DC0B88 makes the path of a coach's picture. It looks for coach_<id>.png only for
+// coaches the database marks as having one, or when the request says so (byte 7), and
+// gives the grey head to the rest without looking. A mod can add a picture for any
+// coach, so the file is always looked for; without one the grey head stays. Requests
+// with a team (byte 6) take the team's picture and are left alone.
+GUEST_HOOK(82DC0B88)
+{
+    uint8_t* request = GuestPtr<uint8_t>(ctx.r4.u32);
+    const uint8_t before = request[7];
+    if (!request[6]) request[7] = 1;
+    GUEST_ORIG(82DC0B88)(ctx, base);
+    request[7] = before;
+}
+
 // ---- skipping replays ---------------------------------------------------------
 // The replays after goals and chances run from a director object (step function
 // 83A17958). Once its fade is over it asks 83A1A5C8 every frame "does the player
