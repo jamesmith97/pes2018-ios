@@ -101,7 +101,7 @@ match this:
 
 ## Install the app
 
-1. Download `PES2018.ipa` from the [Releases](../../releases) page.
+1. Download the newest `PES2018v….ipa` (the number after `b` is the build) from the [Releases](../../releases) page.
 2. Sign and install it with **AltStore Classic 2.2+**, **SideStore**, **Impactor** or **Xcode**.
    - The app asks for Apple's *increased memory limit* entitlement. Those tools keep it. **Sideloadly drops
      it**, and so do **eSign** and other on-device signers using shared or bought certificates (most of those

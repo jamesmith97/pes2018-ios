@@ -480,7 +480,8 @@ jobs:
           zip -qry PES2018.ipa Payload
           version=$(sed -n 's/^set(PES17_IOS_VERSION "\([^"]*\)".*/\1/p' cmake/ios.cmake | head -1)
           [ -n "$version" ] || { echo "::error::Could not read PES17_IOS_VERSION from cmake/ios.cmake"; exit 1; }
-          ipa_name="PES2018v${version}.ipa"
+          # The build number tells the files of different builds apart once downloaded.
+          ipa_name="PES2018v${version}b${{ github.run_number }}.ipa"
           mv PES2018.ipa "$ipa_name"
           echo "IPA_NAME=$ipa_name" >> "$GITHUB_ENV"
           echo "IPA_VERSION=$version" >> "$GITHUB_ENV"
@@ -495,7 +496,7 @@ jobs:
           tag="pes18-build-${{ github.run_number }}"
           gh release create "$tag" "$IPA_NAME" \
             --repo "$RELEASE_REPO" \
-            --title "PES 2018 v$IPA_VERSION" \
+            --title "PES 2018 v$IPA_VERSION build ${{ github.run_number }}" \
             --notes "Built from ${{ github.repository }}@${{ github.sha }} (run ${{ github.run_id }})."
 
           echo "IPA released as $tag with asset $IPA_NAME; retaining local copy for workflow artifact"
