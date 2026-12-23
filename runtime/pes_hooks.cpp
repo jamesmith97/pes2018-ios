@@ -451,6 +451,77 @@ GUEST_HOOK(82EDF140)
     if (after != before && kernel::OnlineProbe()) MatchingStep("quick match", before, after, *GuestPtr<be32>(self + 0x60));
 }
 
+// The search screen (netMatching.bin). 82BC2FF8 fills the panel of one side (r4) with
+// the name of the member who has it, out of the list at +0x210 of the matching state
+// (*(+0x6C); 392 bytes each: name +4, pid +0x20, side +0x70). The panel was seen empty
+// during a search, and it never says which team was picked: this logs what the title
+// has for both, the team from the online team data (id +0, name +4) of the match setup.
+namespace
+{
+    std::string GuestStdString(uint32_t at)
+    {
+        const uint32_t size = *GuestPtr<be32>(at + 16), room = *GuestPtr<be32>(at + 20);
+        if (size > 64) return "?";
+        const uint32_t text = room >= 16 ? uint32_t(*GuestPtr<be32>(at)) : at;
+        return text ? std::string(GuestPtr<char>(text), size) : std::string();
+    }
+
+    void LogOnlineTeam()
+    {
+        const uint32_t root = *GuestPtr<be32>(0x83E1F41Cu);         // what 831CB940 returns
+        const uint32_t setup = root ? uint32_t(*GuestPtr<be32>(root + 48)) : 0;
+        if (!setup) return;
+        const uint32_t team = setup + 0xE71038u;
+        char name[71]{};
+        std::memcpy(name, GuestPtr<char>(team + 4), 70);
+        char line[160];
+        std::snprintf(line, sizeof line, "matching: the online team is %08X '%s'", uint32_t(*GuestPtr<be32>(team)), name);
+        kernel::ProbeLog(line);
+    }
+}
+
+// A team's data copied from r4 to r3, by the menus too: who handles which team, once each.
+GUEST_HOOK(82BE9E60)
+{
+    if (kernel::OnlineProbe())
+    {
+        static std::mutex lock;
+        static std::set<std::pair<uint32_t, uint32_t>> seen;
+        const uint32_t from = ctx.r4.u32, id = *GuestPtr<be32>(from), by = uint32_t(ctx.lr);
+        std::lock_guard guard(lock);
+        if (seen.size() < 80 && seen.emplace(id, by).second)
+        {
+            char name[71]{}, line[180];
+            std::memcpy(name, GuestPtr<char>(from + 4), 70);
+            std::snprintf(line, sizeof line, "matching: team %08X '%s' copied from %08X by %08X", id, name, from, by);
+            kernel::ProbeLog(line);
+        }
+    }
+    GUEST_ORIG(82BE9E60)(ctx, base);
+}
+
+GUEST_HOOK(82BC2FF8)
+{
+    if (kernel::OnlineProbe())
+    {
+        const uint32_t self = ctx.r3.u32, side = ctx.r4.u32, state = *GuestPtr<be32>(self + 0x6C);
+        const uint32_t first = *GuestPtr<be32>(state + 0x210), end = *GuestPtr<be32>(state + 0x214);
+        const uint32_t count = (end - first) / 392;
+        char line[240];
+        int n = std::snprintf(line, sizeof line, "matching: panel %u, widget %08X, %u member(s)", side,
+                              side < 2 ? uint32_t(*GuestPtr<be32>(self + 0x7C + side * 4)) : 0, count);
+        for (uint32_t k = 0; k < count && k < 2; ++k)
+        {
+            const uint32_t at = first + k * 392;
+            n += std::snprintf(line + n, sizeof line - n, "; pid %u side %u '%s'", uint32_t(*GuestPtr<be32>(at + 0x20)),
+                               uint32_t(*GuestPtr<be32>(at + 0x70)), GuestStdString(at + 4).c_str());
+        }
+        kernel::ProbeLog(line);
+        if (side == 0) LogOnlineTeam();
+    }
+    GUEST_ORIG(82BC2FF8)(ctx, base);
+}
+
 // The session object's own step, once a frame: state +0x48 (1 = being made,
 // 2 = being joined, 7 = ready, 0xC = failed), step of that state's list +0x50.
 GUEST_HOOK(82F25DA8)
