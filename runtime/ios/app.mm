@@ -6575,6 +6575,26 @@ static NSString* PESSizeText(unsigned long long n)
                     [ifm moveItemAtPath:[modsDir stringByAppendingPathComponent:name]
                                  toPath:[[NSString stringWithUTF8String:inbox.c_str()] stringByAppendingPathComponent:name] error:nil];
         }
+        // The coach pictures the app carries go in as a mod, once for each version of them:
+        // one the player switched off or deleted since stays that way.
+        constexpr NSInteger kCoachPictures = 4;
+        NSUserDefaults* const settings = NSUserDefaults.standardUserDefaults;
+        NSString* const coachArchive = [NSString stringWithUTF8String:(g_modsFolder + "/dt81_coach_x36.cpk").c_str()];
+        bool addingCoaches = false;
+        if ([settings integerForKey:@"bundled_coach_pictures"] < kCoachPictures) {
+            NSString* bundled = [NSBundle.mainBundle pathForResource:@"coach-pictures" ofType:@"zip"];
+            const bool switchedOff =
+                [ifm fileExistsAtPath:[NSString stringWithUTF8String:(g_modsFolder + "/.disabled/dt81_coach_x36.cpk").c_str()]] ||
+                [ifm fileExistsAtPath:[NSString stringWithUTF8String:(g_modsFolder + "/.disabled/Coach Pictures").c_str()]];
+            if (switchedOff) [settings setInteger:kCoachPictures forKey:@"bundled_coach_pictures"];
+            else if (bundled) {
+                NSString* dest = [NSString stringWithUTF8String:(inbox + "/coach-pictures.zip").c_str()];
+                NSError* copyError = nil;
+                [ifm removeItemAtPath:dest error:nil];
+                addingCoaches = [ifm copyItemAtPath:bundled toPath:dest error:&copyError];
+                if (!addingCoaches) LOGW("ios: could not add the coach pictures: %s", copyError.localizedDescription.UTF8String);
+            }
+        }
         for (const std::string& from : { inbox, g_modsFolder + "/Inbox", paths.external + "/patches" })
         {
             if (![ifm fileExistsAtPath:[NSString stringWithUTF8String:from.c_str()]]) continue;
@@ -6582,6 +6602,10 @@ static NSString* PESSizeText(unsigned long long n)
             std::string one;
             imported += install::ImportPatches(folders, one);  // clears its own report
             report += one;
+        }
+        if (addingCoaches && [ifm fileExistsAtPath:coachArchive]) {
+            [settings setInteger:kCoachPictures forKey:@"bundled_coach_pictures"];
+            LOGI("ios: coach pictures version %d added to Mods", int(kCoachPictures));
         }
         // The stale Mods/Inbox (README, imported.txt, done/) would otherwise list
         // among the mod archives now that the game reads PES2017/Mods -- remove it.

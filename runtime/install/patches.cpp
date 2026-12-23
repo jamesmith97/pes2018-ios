@@ -1134,7 +1134,17 @@ int install::MergeDpFileLists(const fs::path& mods, std::string& report)
         }
         const bool withTops = !tops.empty() && usable >= 1 && !records.empty();
 
-        if (usable < 2 && !withTops)
+        // One list, but in a folder of its own, where the title never looks: it needs the root
+        // list as much as several do. Only if its archives are at the root, the one place the
+        // title loads a listed archive from.
+        bool alone = usable == 1 && !records.empty() && !fs::exists(keep / "DpFileList.bin", ec);
+        for (const auto& r : records)
+        {
+            const char* const name = reinterpret_cast<const char*>(r.data() + 16);
+            if (!fs::is_regular_file(mods / std::string(name, strnlen(name, 32)), ec)) alone = false;
+        }
+
+        if (usable < 2 && !withTops && !alone)
         {
             // Nothing to merge: undo an earlier merge and put a parked root list back.
             if (ours) { fs::remove(root, ec); fs::remove(marker, ec); }

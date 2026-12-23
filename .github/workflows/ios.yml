@@ -446,6 +446,16 @@ jobs:
               rm -f "$app/launcher-music.mp3"
               echo "::warning::Launcher music not fetched; the IPA ships without it"
             fi
+            # So do the coach pictures the app adds to Mods at its first start.
+            if curl -fsSL --retry 4 --retry-all-errors -H "Authorization: Bearer $RELEASE_TOKEN" \
+                 -H "Accept: application/vnd.github.raw" \
+                 "https://api.github.com/repos/$RELEASE_REPO/contents/launcher/coach-pictures.zip?ref=claude/project-thread-ep3gvj" \
+                 -o "$app/coach-pictures.zip"; then
+              echo "Coach pictures: $(stat -f %z "$app/coach-pictures.zip") bytes"
+            else
+              rm -f "$app/coach-pictures.zip"
+              echo "::warning::Coach pictures not fetched; the IPA ships without them"
+            fi
           fi
 
           xcrun actool cmake/ios/Assets.xcassets \
