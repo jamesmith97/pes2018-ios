@@ -153,6 +153,8 @@ namespace android::ui
 {
     void ShowKeyboard(const std::string& title, const std::string& description, const std::string& initial,
                       uint32_t maxChars, std::function<void(bool, const std::string&)> done);
+    // Takes that dialog away without an answer: the title no longer wants one.
+    void HideKeyboard();
 }
 
 // ---- audio ---------------------------------------------------------------

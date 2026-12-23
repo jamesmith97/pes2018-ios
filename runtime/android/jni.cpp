@@ -244,6 +244,9 @@ void android::ui::ShowKeyboard(const std::string& title, const std::string& desc
     env->DeleteLocalRef(t); env->DeleteLocalRef(d); env->DeleteLocalRef(i);
 }
 
+// The app side has no call for this: the dialog stays up, and its answer goes nowhere.
+void android::ui::HideKeyboard() {}
+
 // ---- start-up --------------------------------------------------------------
 
 PES17_NATIVE(jboolean, nativeInit)(JNIEnv* env, jobject, jstring filesDir, jstring externalDir,

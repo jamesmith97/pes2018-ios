@@ -595,8 +595,11 @@ namespace
     // goes to a request the title has already given up on.
     constexpr uint32_t kXnSysUi = 0x00000009;      // XN_SYS_UI: a system dialog opened (1) or closed (0)
     struct KeyboardRequest { uint32_t buffer = 0, length = 0, overlapped = 0; std::shared_ptr<void> waiter; };
+    // The lock is held while an answer is written: once the title has cancelled a request it frees
+    // that memory (buffer, overlapped), and nothing may be written there any more.
     std::mutex g_keyboardLock;
     bool g_keyboardOpen = false;
+    uint32_t g_keyboardDialog = 0;                 // which dialog is up: an answer from an older one is ignored
     KeyboardRequest g_keyboard;
     struct KeyboardWait { std::mutex m; std::condition_variable cv; bool done = false, ok = false; };
 
@@ -663,22 +666,26 @@ PPC_FUNC(__imp__XamShowKeyboardUI)
         Store32(overlapped + 24, 0);                   // dwExtendedError
     }
     bool open;
-    KeyboardRequest older;
+    uint32_t dialog;
     {
         std::lock_guard lock(g_keyboardLock);
         open = g_keyboardOpen;
-        if (open) { older = g_keyboard; g_keyboard = request; }
-        else { g_keyboardOpen = true; g_keyboard = request; }
+        if (open) Answer(g_keyboard, false, "", false);      // the title asked again: the old request is dropped
+        else { g_keyboardOpen = true; ++g_keyboardDialog; }
+        g_keyboard = request;
+        dialog = g_keyboardDialog;
     }
-    if (open) Answer(older, false, "", false);      // the title asked again: the old request is dropped
-    else
+    if (!open)
     {
         PostNotification(kXnSysUi, 1);
         android::ui::ShowKeyboard(GuestWideString(title, 128), GuestWideString(description, 256),
                                   GuestWideString(defaultText, 128), length ? length - 1 : 32,
-                                  [](bool ok, const std::string& text) {
-            KeyboardRequest current;
-            { std::lock_guard lock(g_keyboardLock); current = g_keyboard; g_keyboard = {}; g_keyboardOpen = false; }
+                                  [dialog](bool ok, const std::string& text) {
+            std::lock_guard lock(g_keyboardLock);
+            if (!g_keyboardOpen || dialog != g_keyboardDialog) return;     // the title has cancelled it
+            const KeyboardRequest current = g_keyboard;
+            g_keyboard = {};
+            g_keyboardOpen = false;
             Answer(current, ok, text);
         });
     }
@@ -690,6 +697,31 @@ PPC_FUNC(__imp__XamShowKeyboardUI)
     (void)defaultText; (void)title; (void)description; (void)buffer; (void)length;
     if (overlapped) { CompleteOverlappedEx(overlapped, X_ERROR_CANCELLED, X_ERROR_CANCELLED, 0); ctx.r3.u64 = X_ERROR_IO_PENDING; }
     else ctx.r3.u64 = X_ERROR_CANCELLED;
+#endif
+}
+
+// (Overlapped, Wait), what XCancelOverlapped calls. Everything but the keyboard is finished by the
+// time its call returns. The player can press B in the game while the phone's text dialog is up: the
+// title then cancels the request, leaves the screen and frees its memory, and the dialog's own answer,
+// written there later, crashed the game (report 41: 4C7, "cancelled", in the place of a pointer).
+PPC_FUNC(__imp__XMsgCancelIORequest)
+{
+    const uint32_t overlapped = ctx.r3.u32;
+    ctx.r3.u64 = X_ERROR_SUCCESS;
+#ifdef PES17_ANDROID
+    {
+        std::lock_guard lock(g_keyboardLock);
+        if (!overlapped || !g_keyboardOpen || g_keyboard.overlapped != overlapped) return;
+        const KeyboardRequest current = g_keyboard;
+        g_keyboard = {};
+        g_keyboardOpen = false;
+        LOGI("keyboard: the title cancelled its request");
+        Answer(current, false, "", false);
+    }
+    android::ui::HideKeyboard();
+    PostNotification(kXnSysUi, 0);
+#else
+    (void)overlapped;
 #endif
 }
 

@@ -1062,7 +1062,7 @@ PPC_FUNC(__imp__XMsgStartIORequest)
     ctx.r3.u64 = X_ERROR_IO_PENDING;
 }
 
-PPC_FUNC(__imp__XMsgCancelIORequest)  { ctx.r3.u64 = X_ERROR_SUCCESS; }
+// XMsgCancelIORequest is in pes_imports.cpp: only the keyboard has anything to cancel.
 
 // Enumerators: the title asks XAM for a list -- content packages, Live's
 // title servers, friends -- by a handle it then pages through. Nothing here

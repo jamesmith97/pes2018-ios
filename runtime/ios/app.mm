@@ -828,6 +828,15 @@ android::Stats android::GetStats()
 }
 
 // XamShowKeyboardUI: the system keyboard in an alert, answered on the main thread.
+static __weak UIAlertController* g_keyboardAlert;
+void android::ui::HideKeyboard()
+{
+    // Not animated: the title may ask for another one at once.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIAlertController* alert = g_keyboardAlert;
+        if (alert.presentingViewController) [alert dismissViewControllerAnimated:NO completion:nil];
+    });
+}
 void android::ui::ShowKeyboard(const std::string& title, const std::string& description, const std::string& initial,
                                uint32_t maxChars, std::function<void(bool, const std::string&)> done)
 {
@@ -850,6 +859,7 @@ void android::ui::ShowKeyboard(const std::string& title, const std::string& desc
         }]];
         UIViewController* top = UIApplication.sharedApplication.delegate.window.rootViewController;
         while (top.presentedViewController) top = top.presentedViewController;
+        g_keyboardAlert = alert;
         if (top) [top presentViewController:alert animated:YES completion:nil];
         else (*callback)(false, "");
     });
