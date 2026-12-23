@@ -620,16 +620,32 @@ namespace
 
     // 82CA5CB0 (screen, side*, team*): shows the side's team in its panel. The team:
     // id +0, name +4 (a std::string), four numbers for the chart of play styles +32, the
-    // country +48 (its number, 0xFFFF for none, and two std::strings) and a vector of the
-    // last matches +108, both empty here.
-    void ShowTeam(PPCContext& ctx, uint8_t* base, uint32_t screen, uint32_t side, const TeamOfSide& team)
+    // country +48 (its number, 0xFFFF for none, and two std::strings: its code, and what
+    // to write when the code is no country's, 82CA5998) and a vector of the last matches
+    // +108, empty here. The team takes the place of the player's name on the panel, so the
+    // name goes beside the team's; when the two are too long for that line, in the
+    // country's line at the bottom, which says "-" otherwise.
+    void ShowTeam(PPCContext& ctx, uint8_t* base, uint32_t screen, uint32_t side, const TeamOfSide& team,
+                  std::string player)
     {
         PPCContext call = ctx;
         call.r1.u32 = (ctx.r1.u32 - 0x280) & ~15u;
-        const uint32_t frame = call.r1.u32, info = frame + 0x80, text = frame + 0x100, which = frame + 0x150;
-        std::memset(GuestPtr<uint8_t>(frame), 0, 0x180);
+        const uint32_t frame = call.r1.u32, info = frame + 0x80, text = frame + 0x100, which = frame + 0x150,
+                       nameText = frame + 0x180;
+        std::memset(GuestPtr<uint8_t>(frame), 0, 0x1D0);
         *GuestPtr<be32>(frame) = ctx.r1.u32;
-        const std::string name = team.name.substr(0, 70);
+        if (player.size() > 63)
+        {
+            size_t cut = 63;                                       // not inside a character
+            while (cut && (uint8_t(player[cut]) & 0xC0) == 0x80) --cut;
+            player.resize(cut);
+        }
+        std::string name = team.name.substr(0, 70);
+        if (!player.empty() && name.size() + player.size() <= 32)
+        {
+            name += " - " + player;
+            player.clear();
+        }
         std::memcpy(GuestPtr<char>(text), name.c_str(), name.size() + 1);
         *GuestPtr<be32>(info) = team.id;
         *GuestPtr<be32>(info + 4) = text;
@@ -637,7 +653,10 @@ namespace
         *GuestPtr<be32>(info + 4 + 20) = 79;                       // room: 16 or more is text elsewhere
         *GuestPtr<be32>(info + 48) = 0xFFFF;
         *GuestPtr<be32>(info + 48 + 4 + 20) = 15;
-        *GuestPtr<be32>(info + 48 + 32 + 20) = 15;
+        std::memcpy(GuestPtr<char>(nameText), player.c_str(), player.size() + 1);
+        *GuestPtr<be32>(info + 48 + 32) = nameText;
+        *GuestPtr<be32>(info + 48 + 32 + 16) = uint32_t(player.size());
+        *GuestPtr<be32>(info + 48 + 32 + 20) = 79;
         *GuestPtr<be32>(which) = side;
         call.r3.u64 = screen;
         call.r4.u64 = which;
@@ -666,7 +685,7 @@ namespace
             else if (auto* service = online::Get()) team = TeamFromWords(service->Introduction());
             if (team.id == 0 || team.id > 0x3FFFF || team.name.empty()) continue;
             g_matchUp.waiting[side] = false;
-            ShowTeam(ctx, base, screen, side, team);
+            ShowTeam(ctx, base, screen, side, team, GuestStdString(at + 4));
             if (kernel::OnlineProbe())
             {
                 char line[160];
