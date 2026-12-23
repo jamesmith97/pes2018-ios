@@ -1081,6 +1081,15 @@ namespace
         const int64_t at = g_skipAsked.load(std::memory_order_relaxed);
         return at && NowMs() - at < 3000;
     }
+    // *(83D29A18) is the title's online session. Signed out it is not null but a stand-in
+    // at 83D29A44 (83AA1900 puts it back), which answers every question with "no".
+    // A match online is stepped by both phones together: one of them leaving a scene
+    // alone would put them out of step, so nothing is skipped from here then.
+    bool PlayingOnline()
+    {
+        const uint32_t session = uint32_t(*GuestPtr<be32>(0x83D29A18));
+        return session && session != 0x83D29A44;
+    }
 }
 namespace pes
 {
@@ -1092,8 +1101,8 @@ GUEST_HOOK(83A1A5C8)
 {
     const uint32_t self = ctx.r3.u32;
     // Cut type 10 is the replay opened from the pause menu: the player works that
-    // one with the pad and leaves it by its own menu.
-    const bool own = *GuestPtr<uint8_t>(self + 0x0A) == 10;
+    // one with the pad and leaves it by its own menu. Online: see PlayingOnline.
+    const bool own = *GuestPtr<uint8_t>(self + 0x0A) == 10 || PlayingOnline();
     const int64_t now = NowMs();
     if (!own && now - g_skippableAt.exchange(now, std::memory_order_relaxed) > 1000)
         LOGI("replay: starts, cut %u, controller %u, reads %s", *GuestPtr<uint8_t>(self + 0x0A),
@@ -1117,6 +1126,7 @@ GUEST_HOOK(83A1A5C8)
 
 GUEST_HOOK(83A1EFA8)
 {
+    if (PlayingOnline()) { GUEST_ORIG(83A1EFA8)(ctx, base); return; }
     const uint32_t self = ctx.r3.u32;
     g_skippableAt.store(NowMs(), std::memory_order_relaxed);
     uint8_t& flag = *GuestPtr<uint8_t>(self + 0x11);
@@ -1169,16 +1179,6 @@ namespace
                std::fabs(number(ctx.r3.u32 + 1368)) < number(limits + 4);
     }
 
-    bool PlayingOnline(const PPCContext& now, uint8_t* base)
-    {
-        const uint32_t session = Word(0x83D29A18);
-        if (!session) return false;
-        PPCContext ctx = now;
-        ctx.r3.u64 = session;
-        PPC_CALL_INDIRECT_FUNC(Word(Word(session) + 64));
-        return ctx.r3.u8 != 0;
-    }
-
     bool GoalSceneCanEnd(const PPCContext& ctx, uint8_t* base, uint32_t manager)
     {
         const uint32_t scene = Word(manager + 0x10544);
@@ -1190,7 +1190,7 @@ namespace
         if (!((phase >= 4 && phase <= 8) || phase == 44 || phase == 47 || phase == 49 || phase == 52)) return false;
         const uint32_t state = Word(manager + 0x1C10);
         if (state != 2 && state != 14 && state != 15) return false;
-        if (PlayingOnline(ctx, base)) return false;
+        if (PlayingOnline()) return false;
         return state != 2 || ScorerCanStop(ctx, base, manager);
     }
 }

@@ -2076,6 +2076,7 @@ static NSString* PESOnlineAccount()
     NSTimer* _waitForFiles;
     bool _statusGone;
     bool _padConnected[4];
+    bool _padSkipSeen[4], _padSkipHeld[4];   // the pad's skip button: down, and taken as a skip
     UIButton* _chooseISO;
     UIView* _launcher;
     UIImageView* _poster;
@@ -2893,7 +2894,7 @@ static NSString* PESOnlineAccount()
     // Where the player dragged it, or under the top row of buttons, in the middle.
     if (!_skipDragging) {
         NSUserDefaults* dd = NSUserDefaults.standardUserDefaults;
-        _skipReplay.bounds = CGRectMake(0, 0, 96.0, 38.0);
+        _skipReplay.bounds = CGRectMake(0, 0, _skipReplay.currentImage ? 128.0 : 96.0, 38.0);
         _skipReplay.center = [self skipReplayClamp:[dd objectForKey:@"skip_x"] && [dd objectForKey:@"skip_y"]
             ? CGPointMake([dd doubleForKey:@"skip_x"] * w, [dd doubleForKey:@"skip_y"] * h)
             : CGPointMake(w / 2.0, h * 0.24 + 19.0)];
@@ -5869,7 +5870,7 @@ static NSString* PESSizeText(unsigned long long n)
 {
     const CGRect b = _game.bounds;
     const UIEdgeInsets safe = _game.safeAreaInsets;
-    const CGFloat rx = 48.0 + 6.0, ry = 19.0 + 6.0;
+    const CGFloat rx = _skipReplay.bounds.size.width / 2.0 + 6.0, ry = 19.0 + 6.0;
     c.x = MAX(safe.left + rx, MIN(b.size.width - safe.right - rx, c.x));
     c.y = MAX(ry, MIN(b.size.height - ry, c.y));
     return c;
@@ -6632,7 +6633,21 @@ static NSString* PESSizeText(unsigned long long n)
         const BOOL show = g_started.load() && _statusGone && pes::ReplaySkippable();
         if (_skipReplay.hidden != !show) {
             _skipReplay.hidden = !show;
-            if (show) [_game bringSubviewToFront:_skipReplay];
+            if (show) {
+                // With a pad: the picture of the button that does the same (pollControllers).
+                NSString* symbol = nil;
+                for (GCController* c in GCController.controllers)
+                    if (GCExtendedGamepad* g = c.extendedGamepad) {
+                        GCControllerButtonInput* skip = g.buttonOptions ?: g.rightThumbstickButton;
+                        symbol = skip.sfSymbolsName;
+                        if (symbol) break;
+                    }
+                [_skipReplay setImage:symbol ? [UIImage systemImageNamed:symbol] : nil forState:UIControlStateNormal];
+                _skipReplay.tintColor = UIColor.whiteColor;
+                _skipReplay.bounds = CGRectMake(0, 0, _skipReplay.currentImage ? 128.0 : 96.0, 38.0);
+                _skipReplay.center = [self skipReplayClamp:_skipReplay.center];
+                [_game bringSubviewToFront:_skipReplay];
+            }
         }
     }
     if (_gameChatButton) {
@@ -6710,6 +6725,17 @@ static NSString* PESSizeText(unsigned long long n)
         set(g.buttonOptions && g.buttonOptions.pressed, b::kBack);
         set(g.leftThumbstickButton && g.leftThumbstickButton.pressed, b::kLeftThumb);
         set(g.rightThumbstickButton && g.rightThumbstickButton.pressed, b::kRightThumb);
+        // View / Create / Select does what the skip button on the screen does while that is up
+        // (the right stick's click on a pad without one). The title does not see that press.
+        const uint16_t skipBit = g.buttonOptions ? b::kBack : b::kRightThumb;
+        const bool skipDown = (pad.buttons & skipBit) != 0;
+        if (skipDown && !_padSkipHeld[user] && !_padSkipSeen[user] && pes::ReplaySkippable()) {
+            _padSkipHeld[user] = true;
+            pes::SkipReplay();
+        }
+        _padSkipSeen[user] = skipDown;
+        if (!skipDown) _padSkipHeld[user] = false;
+        else if (_padSkipHeld[user]) pad.buttons &= uint16_t(~skipBit);
         auto axis = [](float v) { return int16_t(std::lround(std::max(-1.0f, std::min(1.0f, v)) * 32767.0f)); };
         pad.leftX = axis(g.leftThumbstick.xAxis.value);
         pad.leftY = axis(g.leftThumbstick.yAxis.value);
