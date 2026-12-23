@@ -861,6 +861,11 @@ static UIColor* PESLime() { return [UIColor colorWithRed:0.776 green:1.0 blue:0.
 // One theme for every page: the launcher's night pitch, glass cards, lime accents.
 static UIColor* PESThemeBG() { return [UIColor colorWithRed:0.030 green:0.070 blue:0.052 alpha:1]; }
 static UIColor* PESCardBG() { return [UIColor colorWithWhite:1 alpha:0.07]; }
+// The Christmas launcher (snow, bulbs, red PLAY) until 4 January 2027 00:00 in
+// Bangkok; after that the usual one comes back without a new build. Counted in
+// seconds since 1970, so the phone's calendar (Buddhist or not) does not matter.
+static UIColor* PESChristmasRed() { return [UIColor colorWithRed:0.80 green:0.13 blue:0.15 alpha:1]; }
+static BOOL PESChristmas() { return NSDate.date.timeIntervalSince1970 < 1798995600.0; }
 static UIColor* PESCardBorder() { return [PESLime() colorWithAlphaComponent:0.40]; }
 static void PESStyleClose(UIButton* b)
 {
@@ -2112,6 +2117,9 @@ static NSString* PESOnlineAccount()
     bool _onTV;             // an external display is driving the game
     PESQuickBall* _ball;    // floating quick-control ball
     AVAudioPlayer* _launcherMusic; // background song on the launcher (Documents/Music)
+    NSTimeInterval _launcherMusicAt; // where the song was stopped, to go on from there
+    UIButton* _musicButton;          // plays / stops that song, beside PLAY
+    UIView* _snow;                   // the Christmas snowfall, behind everything on the launcher
     bool _ballShown;        // last tick's ball visibility, to bring to front only on change
     bool _wasRepairing;     // last tick's patch-unpack state, to resume start when it ends
     UIButton* _updateButton;      // manual "check for update" button on the launcher
@@ -2241,7 +2249,9 @@ static NSString* PESOnlineAccount()
     _launcher.backgroundColor = [UIColor colorWithRed:0.015 green:0.025 blue:0.055 alpha:1];
     [_game addSubview:_launcher];
 
-    NSString* posterPath = [[NSBundle mainBundle] pathForResource:@"pes2018-launcher" ofType:@"jpg"];
+    NSString* posterPath = PESChristmas()
+        ? [[NSBundle mainBundle] pathForResource:@"pes2018-launcher-xmas" ofType:@"jpg"] : nil;
+    if (!posterPath) posterPath = [[NSBundle mainBundle] pathForResource:@"pes2018-launcher" ofType:@"jpg"];
     if (posterPath) {
         _poster = [[UIImageView alloc] initWithImage:[UIImage imageWithContentsOfFile:posterPath]];
         _poster.frame = _launcher.bounds;
@@ -2255,6 +2265,7 @@ static NSString* PESOnlineAccount()
     _posterShade.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     _posterShade.backgroundColor = [UIColor colorWithWhite:0 alpha:0.0];   // the night-pitch artwork carries its own vignette
     [_launcher addSubview:_posterShade];
+    if (PESChristmas()) [self addSnow];
 
     _brand = [[UILabel alloc] initWithFrame:CGRectZero];
     _brand.text = @"PES 2018";
@@ -2281,7 +2292,7 @@ static NSString* PESOnlineAccount()
 
     // The lime accent bar under the title.
     UIView* accent = [[UIView alloc] initWithFrame:CGRectZero];
-    accent.backgroundColor = PESLime();
+    accent.backgroundColor = PESChristmas() ? PESChristmasRed() : PESLime();
     accent.tag = 1704;
     [_launcher addSubview:accent];
 
@@ -2456,6 +2467,19 @@ static NSString* PESOnlineAccount()
     [_playButton addTarget:self action:@selector(playGame) forControlEvents:UIControlEventTouchUpInside];
     _playButton.hidden = YES; // shown only after a complete game install is verified
     [self stylePlayButton:_playButton];
+    if (PESChristmas()) {
+        [_playButton setTitle:PESTr(@"🎄  เล่นเกม") forState:UIControlStateNormal];
+        [_playButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+        _playButton.backgroundColor = PESChristmasRed();
+        _playButton.layer.shadowColor = PESChristmasRed().CGColor;
+    }
+
+    // Plays and stops the launcher's song, right on the first screen.
+    _musicButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [_musicButton addTarget:self action:@selector(musicTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self styleGlassButton:_musicButton];
+    [_launcher addSubview:_musicButton];
+    [self refreshMusicButton];
 
     _downloadPanel = [[UIView alloc] initWithFrame:CGRectZero];
     _downloadPanel.backgroundColor = [UIColor colorWithRed:0.024 green:0.071 blue:0.047 alpha:0.70];
@@ -2812,6 +2836,13 @@ static NSString* PESOnlineAccount()
 
     _poster.frame = bounds;
     _posterShade.frame = bounds;
+    if (_snow) {
+        _snow.frame = bounds;
+        CAEmitterLayer* flakes = (CAEmitterLayer*)_snow.layer.sublayers.firstObject;
+        flakes.frame = bounds;
+        flakes.emitterPosition = CGPointMake(w / 2.0, -12.0);
+        flakes.emitterSize = CGSizeMake(w * 1.1, 1.0);
+    }
     {
         // "hud_scale" shrinks the HUD frame (and everything in it) so it covers less of the game.
         double hudScale = [NSUserDefaults.standardUserDefaults objectForKey:@"hud_scale"]
@@ -2942,6 +2973,18 @@ static NSString* PESOnlineAccount()
     _playButton.frame = CGRectMake(leftX, playY, playW, playH);
     _playButton.titleLabel.font = [UIFont systemFontOfSize:MAX(15.0, 20.0 * scale) weight:UIFontWeightHeavy];
     _playButton.layer.cornerRadius = 14.0 * scale;
+
+    {
+        // Beside PLAY; on the install page, at the right end above the menu, clear of the steps.
+        const CGFloat musicW = 118.0 * scale, musicH = (compact ? 36.0 : 40.0) * scale;
+        _musicButton.frame = _playButton.hidden
+            ? CGRectMake(leftX + leftW - musicW, playY - musicH - 10.0 * scale, musicW, musicH)
+            : CGRectMake(CGRectGetMaxX(_playButton.frame) + 10.0 * scale, playY + (playH - musicH) / 2.0, musicW, musicH);
+        _musicButton.titleLabel.font = [UIFont systemFontOfSize:MAX(10.0, 13.0 * scale) weight:UIFontWeightBold];
+        _musicButton.titleLabel.adjustsFontSizeToFitWidth = YES;
+        _musicButton.titleLabel.minimumScaleFactor = 0.7;
+        _musicButton.layer.cornerRadius = musicH / 2.0;
+    }
 
     // The menu sits under PLAY, or takes its place while PLAY is hidden (no game installed yet).
     const CGFloat menuGap = 9.0 * scale;
@@ -3358,7 +3401,66 @@ static NSString* PESOnlineAccount()
 // --- Launcher background music ----------------------------------------------
 // The first song in Documents/Music (PES2017/Music in Files: mp3, m4a, aac,
 // wav), looped quietly while the launcher is up; it fades out when the game
-// starts. Without one, the song the build ships (launcher-music.mp3). Setting launcher_music.
+// starts. Without one, the song the build ships (launcher-music.mp3). The button
+// beside PLAY plays and stops it and is remembered in launcher_music.
+- (void)refreshMusicButton
+{
+    [_musicButton setTitle:_launcherMusic.playing ? PESTr(@"⏸  หยุดเพลง") : PESTr(@"🎵  เล่นเพลง")
+                  forState:UIControlStateNormal];
+}
+
+- (void)musicTapped
+{
+    if (g_started.load()) return;   // the game is coming up: its own sound takes over
+    const BOOL play = !_launcherMusic.playing;
+    [NSUserDefaults.standardUserDefaults setBool:play forKey:@"launcher_music"];
+    if (play) [self startLauncherMusic]; else [self stopLauncherMusic];
+}
+
+// A few small, slow, half-transparent flakes. Under every label and button, and
+// never in the way of a touch; gone for good once the game is on screen.
+- (void)addSnow
+{
+    if (UIAccessibilityIsReduceMotionEnabled()) return;
+    UIGraphicsImageRenderer* renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(16, 16)];
+    UIImage* flake = [renderer imageWithActions:^(UIGraphicsImageRendererContext* context) {
+        NSArray* colors = @[(id)[UIColor colorWithWhite:1 alpha:1].CGColor, (id)[UIColor colorWithWhite:1 alpha:0].CGColor];
+        const CGFloat stops[] = {0.25, 1.0};
+        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+        CGGradientRef gradient = CGGradientCreateWithColors(space, (__bridge CFArrayRef)colors, stops);
+        CGContextDrawRadialGradient(context.CGContext, gradient, CGPointMake(8, 8), 0, CGPointMake(8, 8), 8,
+                                    kCGGradientDrawsBeforeStartLocation);
+        CGGradientRelease(gradient);
+        CGColorSpaceRelease(space);
+    }];
+    // size (of 16 pt), fall in pt/s, flakes per second, opacity: far, middle, near
+    const CGFloat kinds[3][4] = {{0.16, 20, 1.6, 0.40}, {0.26, 28, 1.1, 0.55}, {0.40, 38, 0.5, 0.65}};
+    NSMutableArray<CAEmitterCell*>* cells = [NSMutableArray array];
+    for (const auto& k : kinds) {
+        CAEmitterCell* cell = [CAEmitterCell emitterCell];
+        cell.contents = (id)flake.CGImage;
+        cell.contentsScale = flake.scale;
+        cell.scale = k[0];
+        cell.scaleRange = k[0] * 0.3;
+        cell.velocity = k[1];
+        cell.velocityRange = k[1] * 0.25;
+        cell.birthRate = float(k[2]);
+        cell.lifetime = float(520.0 / k[1]);   // long enough to cross a phone's height
+        cell.emissionLongitude = M_PI;         // from a line emitter: downwards
+        cell.emissionRange = 0.35;
+        cell.color = [UIColor colorWithWhite:1 alpha:k[3]].CGColor;
+        [cells addObject:cell];
+    }
+    CAEmitterLayer* flakes = [CAEmitterLayer layer];
+    flakes.emitterShape = kCAEmitterLayerLine;
+    flakes.emitterCells = cells;
+    _snow = [[UIView alloc] initWithFrame:_launcher.bounds];
+    _snow.userInteractionEnabled = NO;
+    _snow.clipsToBounds = YES;
+    [_snow.layer addSublayer:flakes];
+    [_launcher addSubview:_snow];
+}
+
 - (NSURL*)launcherSongURL
 {
     NSURL* docs = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
@@ -3395,19 +3497,25 @@ static NSString* PESOnlineAccount()
     [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryAmbient error:nil];
     [[AVAudioSession sharedInstance] setActive:YES error:nil];
     NSError* error = nil;
+    if (_launcherMusic) _launcherMusicAt = _launcherMusic.currentTime;   // paused by a call or another app
     _launcherMusic = [[AVAudioPlayer alloc] initWithContentsOfURL:song error:&error];
     if (!_launcherMusic) { LOGW("ios: launcher music %s: %s", song.lastPathComponent.UTF8String, error.localizedDescription.UTF8String ?: "?"); return; }
     _launcherMusic.numberOfLoops = -1;
     _launcherMusic.volume = 0.0f;
+    if (_launcherMusicAt > 0 && _launcherMusicAt < _launcherMusic.duration) _launcherMusic.currentTime = _launcherMusicAt;
     [_launcherMusic play];
-    [_launcherMusic setVolume:0.5f fadeDuration:1.5];
+    // The shipped song is mastered about 5 dB quieter than most.
+    [_launcherMusic setVolume:[song.path hasPrefix:NSBundle.mainBundle.bundlePath] ? 0.8f : 0.5f fadeDuration:1.5];
+    [self refreshMusicButton];
     LOGI("ios: launcher music %s", song.lastPathComponent.UTF8String);
 }
 
 - (void)stopLauncherMusic
 {
     AVAudioPlayer* player = _launcherMusic;
+    if (player) _launcherMusicAt = player.currentTime;
     _launcherMusic = nil;
+    [self refreshMusicButton];
     if (!player.playing) return;
     [player setVolume:0.0f fadeDuration:0.6];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, int64_t(0.65 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -4678,8 +4786,6 @@ static NSString* PESSizeText(unsigned long long n)
             @{@"key":@"crowd", @"title":PESTr(@"ผู้ชมในสนาม"), @"options":@[
                 @{@"title":PESTr(@"เต็ม"), @"value":@YES}, @{@"title":PESTr(@"ลดจำนวน · ครึ่งหนึ่ง"), @"value":@"reduced"},
                 @{@"title":PESTr(@"ปิด · เพิ่มประสิทธิภาพ"), @"value":@NO}]},
-            @{@"key":@"launcher_music", @"title":PESTr(@"เพลงหน้าเมนู (โฟลเดอร์ Music)"), @"options":@[
-                @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]},
             @{@"key":@"aniso", @"title":@"Texture filtering", @"options":@[
                 @{@"title":@"4×", @"value":@"4"}, @{@"title":@"8×", @"value":@"8"},
                 @{@"title":@"16×", @"value":@"16"}]},
@@ -4942,8 +5048,6 @@ static NSString* PESSizeText(unsigned long long n)
             @{@"key":@"crowd", @"title":PESTr(@"ผู้ชมในสนาม"), @"options":@[
                 @{@"title":PESTr(@"เต็ม"), @"value":@YES}, @{@"title":PESTr(@"ลดจำนวน · ครึ่งหนึ่ง"), @"value":@"reduced"},
                 @{@"title":PESTr(@"ปิด · เพิ่มประสิทธิภาพ"), @"value":@NO}]},
-            @{@"key":@"launcher_music", @"title":PESTr(@"เพลงหน้าเมนู (โฟลเดอร์ Music)"), @"options":@[
-                @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]},
             @{@"key":@"aniso", @"title":@"Texture filtering", @"options":@[
                 @{@"title":@"4×", @"value":@"4"}, @{@"title":@"8×", @"value":@"8"},
                 @{@"title":@"16×", @"value":@"16"}]},
@@ -5374,6 +5478,9 @@ static NSString* PESSizeText(unsigned long long n)
     if (@available(iOS 15.0, *)) _tick.preferredFrameRateRange = CAFrameRateRangeMake(60, 60, 60);
     [_tick addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     [self startLauncherMusic];
+    // Back from a call or another app: go on with the song if the player had it on.
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(launcherMusicSettingChanged)
+                                               name:UIApplicationDidBecomeActiveNotification object:nil];
     // Each waits its turn behind the announcement and the update notice.
     [self whenLauncherIsFree:1.5 tries:90 run:^{
         PESReportsOfferCrash(self, [NSUserDefaults.standardUserDefaults stringForKey:@"stats_url"]);
@@ -6405,6 +6512,8 @@ static NSString* PESSizeText(unsigned long long n)
         // Do not reveal a blank surface: the presenter sets this only after
         // vkQueuePresentKHR accepts the first real game image.
         _launcher.hidden = YES;
+        [_snow removeFromSuperview];
+        _snow = nil;
         _touch.hidden = NO;
         _status.hidden = YES;
         _statusGone = true;

@@ -433,7 +433,7 @@ jobs:
           rm -rf "$app/Frameworks/MoltenVK.framework"
           cp -R "$MOLTENVK_FRAMEWORK" "$app/Frameworks/"
           cp cmake/ios/icon/*.png "$app/"
-          cp runtime/ios/pes2018-launcher.jpg "$app/"
+          cp runtime/ios/pes2018-launcher.jpg runtime/ios/pes2018-launcher-xmas.jpg "$app/"
           # The launcher's background song lives in the private build repo, not
           # in this public one. A build without access to it ships no song.
           if [ -n "$RELEASE_TOKEN" ] && [ -n "$RELEASE_REPO" ]; then
