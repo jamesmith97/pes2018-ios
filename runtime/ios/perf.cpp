@@ -9,6 +9,7 @@
 #if defined(PES17_ANDROID) && defined(PES17_IOS)
 #include "../android/android.h"
 #include "../env.h"
+#include "../guest_memory.h"
 #include "../log.h"
 #include "../gpu/vulkan/texture_cache.h"
 #include "../gpu/vulkan/pipeline.h"
@@ -18,12 +19,16 @@
 #include <pthread/qos.h>
 #include <sys/sysctl.h>
 #include <mach/mach.h>
+#include <mach/vm_statistics.h>
 
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <string>
+#include <thread>
+#include <vector>
 
 namespace
 {
@@ -179,6 +184,78 @@ static uint64_t FootprintBytes()
     return info.phys_footprint;
 }
 
+// What the footprint is made of, by the tag each mapping carries: the renderer knows its own
+// images, but not what Metal, malloc or the title's memory hold. Counted on a thread of its own,
+// as walking every mapping takes a while.
+static void LogMemoryByOwner()
+{
+    struct Share { uint64_t dirty = 0, compressed = 0; };
+    std::map<std::string, Share> shares;
+    const uint64_t base = uint64_t(guest::Base());
+    const uint64_t page = vm_kernel_page_size;
+    vm_address_t at = 0;
+    natural_t depth = 0;
+    uint32_t regions = 0;
+    while (regions < 200000)
+    {
+        vm_size_t size = 0;
+        vm_region_submap_info_data_64_t info{};
+        mach_msg_type_number_t count = VM_REGION_SUBMAP_INFO_COUNT_64;
+        if (vm_region_recurse_64(mach_task_self(), &at, &size, &depth, vm_region_recurse_info_t(&info), &count) != KERN_SUCCESS)
+            break;
+        if (info.is_submap) { depth++; continue; }
+        regions++;
+        const uint64_t offset = uint64_t(at) - base;
+        char name[32];
+        if (base && uint64_t(at) >= base && offset < 0x100000000ull)
+        {
+            // The physical bank is mapped three times over; it is counted once, at its cached window.
+            if (offset >= guest::kPhysicalBase) { at += size; continue; }
+            std::snprintf(name, sizeof name, "%s", offset < 0x20000000ull ? "game code tables"
+                          : offset < guest::kCachedBase ? "game far heap" : "game memory");
+        }
+        else switch (info.user_tag)
+        {
+        case VM_MEMORY_MALLOC: case VM_MEMORY_MALLOC_SMALL: case VM_MEMORY_MALLOC_LARGE:
+        case VM_MEMORY_MALLOC_HUGE: case VM_MEMORY_MALLOC_TINY: case VM_MEMORY_MALLOC_NANO:
+        case VM_MEMORY_MALLOC_LARGE_REUSABLE: case VM_MEMORY_MALLOC_LARGE_REUSED:
+#ifdef VM_MEMORY_MALLOC_MEDIUM
+        case VM_MEMORY_MALLOC_MEDIUM:
+#endif
+            std::snprintf(name, sizeof name, "malloc"); break;
+        case VM_MEMORY_STACK: std::snprintf(name, sizeof name, "stacks"); break;
+#ifdef VM_MEMORY_IOACCELERATOR
+        case VM_MEMORY_IOACCELERATOR: std::snprintf(name, sizeof name, "Metal"); break;
+#endif
+        default: std::snprintf(name, sizeof name, "tag %u", info.user_tag); break;
+        }
+        Share& share = shares[name];
+        share.dirty += uint64_t(info.pages_dirtied) * page;
+        share.compressed += uint64_t(info.pages_swapped_out) * page;
+        at += size;
+    }
+    std::vector<std::pair<std::string, Share>> sorted(shares.begin(), shares.end());
+    std::sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b)
+              { return a.second.dirty + a.second.compressed > b.second.dirty + b.second.compressed; });
+    std::string line;
+    for (const auto& [name, share] : sorted)
+    {
+        if (share.dirty + share.compressed < (4ull << 20)) break;
+        char item[96];
+        std::snprintf(item, sizeof item, "%s%s %llu+%llu", line.empty() ? "" : ", ", name.c_str(),
+                      (unsigned long long)(share.dirty >> 20), (unsigned long long)(share.compressed >> 20));
+        line += item;
+    }
+    // Graphics memory need not be mapped here at all; the system's own ledger counts it.
+    task_vm_info_data_t info{};
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    long long graphics = 0;
+    if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&info, &count) == KERN_SUCCESS)
+        graphics = (long long)info.ledger_tag_graphics_footprint;
+    LOGI("mem: by owner, MB in use + MB compressed: %s (%u mappings); footprint %llu MB, graphics %lld MB of it",
+         line.c_str(), regions, (unsigned long long)(info.phys_footprint >> 20), graphics >> 20);
+}
+
 void android::perf::WatchMemory()
 {
     static unsigned tick = 0;
@@ -189,6 +266,15 @@ void android::perf::WatchMemory()
     if (tick % 10 == 0)
         LOGI("mem: footprint %llu MB, %u MB still allowed, texture budget %llu MB",
              (unsigned long long)footprint, available, (unsigned long long)(vk::textures::Budget() >> 20));
+    // Once a minute, and once more when much was added since: entering a match does that.
+    static uint64_t toldFootprint = 0;
+    static unsigned toldTick = 0;
+    if (tick - toldTick >= 60 || (tick - toldTick >= 15 && footprint > toldFootprint + 200))
+    {
+        toldTick = tick;
+        toldFootprint = footprint;
+        std::thread([] { pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0); LogMemoryByOwner(); }).detach();
+    }
     // iOS sends its memory warning late, or not at all before it ends the app:
     // trim first when less than ~450 MB is left, at most every 20 seconds.
     if (available && available < 450 && tick - lastTrim >= 20)

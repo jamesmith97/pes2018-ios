@@ -336,7 +336,14 @@ namespace vk::renderer::detail
     // Beside "mem: footprint": what the renderer's share of it is.
     void LogMemoryHeld()
     {
-        uint64_t resolves = 0, count = 0, staging = 0;
+        uint64_t resolves = 0, count = 0, staging = 0, targets = 0;
+        for (const auto& [key, target] : g.targets)
+        {
+            const uint64_t pixel = target.depth ? 5 : target.format == VK_FORMAT_R16G16B16A16_SFLOAT ||
+                target.format == VK_FORMAT_R16G16B16A16_SNORM || target.format == VK_FORMAT_R32G32_SFLOAT ? 8 : 4;
+            targets += uint64_t(HostOf(target.width, target.scale)) * HostOf(target.height, target.scale) * pixel *
+                       ((target.image ? uint64_t(target.samples) : 0) + (target.singleImage ? 1 : 0));
+        }
         for (const auto& [address, ring] : g.resolvedTo)
             for (uint32_t i = 0; i < kFrameSlots; i++)
                 for (const Resolved* r : { &ring.copies[i], &ring.exact[i] })
@@ -344,10 +351,11 @@ namespace vk::renderer::detail
         for (const Staging& s : g_spareStaging) staging += s.bytes;
         const vk::imagememory::Totals images = vk::imagememory::Held();
         LOGI("mem: textures %llu MB in %llu MB of blocks and %llu MB alone; %llu resolve images %llu MB;"
-             " write-back buffers %llu MB; %zu targets",
+             " write-back buffers %llu MB; %zu targets %llu MB",
              (unsigned long long)(vk::textures::LiveBytes() >> 20), (unsigned long long)(images.blockBytes >> 20),
              (unsigned long long)(images.aloneBytes >> 20), (unsigned long long)count,
-             (unsigned long long)(resolves >> 20), (unsigned long long)(staging >> 20), g.targets.size());
+             (unsigned long long)(resolves >> 20), (unsigned long long)(staging >> 20), g.targets.size(),
+             (unsigned long long)(targets >> 20));
     }
 
     // The copy's pixels into guest memory as the Xenos stores them: 2D tiled, with the R/B
@@ -549,12 +557,18 @@ void vk::renderer::Resolve(const gpu::RegisterFile& r)
     if (control.FromDepth())
     {
         const gpu::DepthInfo depthInfo{ r[gpu::RB_DEPTH_INFO] };
-        Target* from = FindTarget(DepthKey(depthInfo.BaseTile(), uint32_t(g.depthFormat),
-                                           surface.MsaaSamples()));
+        const TargetKey fromKey = DepthKey(depthInfo.BaseTile(), uint32_t(g.depthFormat), surface.MsaaSamples());
+        Target* from = FindTarget(fromKey);
         if (!from) { Skip("resolve of a depth surface never drawn into"); SubmitIfFilling(); return; }
         if (!g.recording && !BeginFrame()) { Skip("no command buffer"); return; }
         g.resolves++;
         EndPass();
+        {
+            const uint32_t destHeight = gpu::CopyDestPitch{ r[gpu::RB_COPY_DEST_PITCH] }.Height();
+            const uint32_t bottom = uint32_t(rect.offset.y) + rect.extent.height;
+            from = TallEnough(fromKey, from, destHeight ? std::min(bottom, uint32_t(rect.offset.y) + destHeight) : bottom);
+            if (!from) { SubmitIfFilling(); return; }
+        }
 
         uint32_t width = std::min(rect.extent.width, from->width - uint32_t(rect.offset.x));
         uint32_t height = std::min(rect.extent.height, from->height - uint32_t(rect.offset.y));
@@ -674,6 +688,7 @@ void vk::renderer::Resolve(const gpu::RegisterFile& r)
     const TargetKey sourceKey{ colour.BaseTile(), surface.Pitch(),
                                uint32_t(ColourFormatFor(colour.Format())),
                                surface.MsaaSamples(), false };
+    TargetKey foundKey = sourceKey;
     Target* source = FindTarget(sourceKey);
     uint32_t gridScaleX = 1, gridScaleY = 1;
     if (!source)
@@ -694,6 +709,7 @@ void vk::renderer::Resolve(const gpu::RegisterFile& r)
                          key.pitch, key.samples);
                 }
                 source = &target;
+                foundKey = key;
                 // A 4x surface (2x2 samples a pixel) read as a 1x one at twice the
                 // pitch is its sample grid, twice the size each way; a 2x one
                 // (two samples stacked) is twice as tall. The target here holds
@@ -752,6 +768,8 @@ void vk::renderer::Resolve(const gpu::RegisterFile& r)
                                                     : destX + rect.extent.width;
     const uint32_t surfaceHeight = destPitch.Height() ? std::min(destPitch.Height(), 4096u)
                                                       : destY + rect.extent.height;
+    source = TallEnough(foundKey, source, (std::min(destY + rect.extent.height, surfaceHeight) + gridScaleY - 1) / gridScaleY);
+    if (!source) { SubmitIfFilling(); return; }
     const auto room = [](uint32_t size, uint32_t at) { return size > at ? size - at : 0u; };
     const uint32_t width = std::min({ rect.extent.width, room(surfaceWidth, destX),
                                       room(source->width * gridScaleX, destX) });

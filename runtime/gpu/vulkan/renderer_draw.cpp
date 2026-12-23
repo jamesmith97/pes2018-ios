@@ -875,8 +875,34 @@ void vk::renderer::Draw(const gpu::RegisterFile& r, const DrawCall& call)
     // and every sprite below row 2048 was dropped as outside the target.
     const uint32_t maxAllowedHeight = std::min(4096u, std::max(32u, maxEdramLines));
     const uint32_t width = std::min(usePitch, 2048u);
-    const uint32_t height = std::clamp(uint32_t(scissor.offset.y) + scissor.extent.height,
-                                       32u, maxAllowedHeight);
+    uint32_t bottom = uint32_t(scissor.offset.y) + scissor.extent.height;
+    // A scissor left at its reset value (8192 square) says nothing, and taking it at its word
+    // made nearly every surface 4096 rows tall where the title uses 360 or 720 of them: about
+    // 370 MB of images in a match, four samples a pixel in the largest. What such a draw can
+    // reach is its viewport, which Vulkan clips to, or for a rectangle already in window
+    // coordinates its own corners. EnsureTarget keeps the picture when a surface has to grow.
+    // The narrow ones stay as they were: they are small, and the crowd's 128x3328 atlas would
+    // grow a sprite at a time.
+    if (bottom > 2048u && usePitch >= 320u)
+    {
+        VkViewport reach{};
+        ViewportOf(r, scissor, reach);
+        uint32_t rectX = 0, rectY = 0;
+        if (viewportControl.XScale() && viewportControl.YScale())
+        {
+            const float lowest = std::max(reach.y, reach.y + reach.height) - 0.5f;
+            if (lowest > 0.0f && lowest < float(bottom)) bottom = uint32_t(std::ceil(lowest));
+        }
+        else if (!viewportControl.XScale() && !viewportControl.YScale() && call.primitive == 8 &&
+                 call.indexCount <= 3 && ClearRectangleReach(r, call, rectX, rectY))
+        {
+            // A 4x rectangle drawn into the 1x surface: its rows are sample pairs.
+            if (surface.MsaaSamples() == 2 && useSamples < 2) rectY *= 2;
+            bottom = std::min(bottom, rectY);
+        }
+        bottom = (bottom + 15u) & ~15u;
+    }
+    const uint32_t height = std::clamp(bottom, 32u, maxAllowedHeight);
 
     gpu::detail::SetCurrentDrawStage("Draw_EnsureTarget");
     Target* colourTarget = EnsureTarget({ colour.BaseTile(), usePitch,

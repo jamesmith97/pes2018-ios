@@ -488,13 +488,15 @@ namespace vk::renderer::detail
             found->second.width >= width && found->second.height >= height)
             return &found->second;
 
+        Target outgrown;
         if (found != g.targets.end())
         {
-            // The surface grew. Rare enough to rebuild rather than plan for.
+            // The surface grew. Rare enough to rebuild rather than plan for; what was drawn
+            // into it goes over to the new image.
             RetireBeforeDestroy();
-            DestroyTarget(found->second);
-            width = std::min(2048u, std::max(width, found->second.width));
-            height = std::min(4096u, std::max(height, found->second.height));
+            outgrown = found->second;
+            width = std::min(2048u, std::max(width, outgrown.width));
+            height = std::min(4096u, std::max(height, outgrown.height));
             g.targets.erase(found);
         }
 
@@ -506,7 +508,12 @@ namespace vk::renderer::detail
         target.format = VkFormat(key.format);
         target.guestFormat = guestFormat;
         target.samples = HostSamples(key.samples);
-        if (target.format == VK_FORMAT_UNDEFINED) { Skip("render target format"); return nullptr; }
+        if (target.format == VK_FORMAT_UNDEFINED)
+        {
+            if (outgrown.image) DestroyTarget(outgrown);
+            Skip("render target format");
+            return nullptr;
+        }
 
         // TRANSFER_DST because targets are cleared with transfer commands --
         // on a new target, after a resolve, and for the EDRAM clear idiom. An
@@ -520,7 +527,12 @@ namespace vk::renderer::detail
         const VkImageAspectFlags aspect = key.depth
             ? (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)
             : VK_IMAGE_ASPECT_COLOR_BIT;
-        if (!MakeImage(target, usage, aspect)) { Skip("render target allocation"); return nullptr; }
+        if (!MakeImage(target, usage, aspect))
+        {
+            if (outgrown.image) DestroyTarget(outgrown);
+            Skip("render target allocation");
+            return nullptr;
+        }
 
         LOGI("renderer: %s target %ux%u at EDRAM tile %u (%s), %ux for the title's %ux",
              key.depth ? "depth" : "colour", HostOf(target.width, target.scale), HostOf(target.height, target.scale),
@@ -529,8 +541,22 @@ namespace vk::renderer::detail
                        : (gpu::ColorTargetFormatName(guestFormat) ?: "unknown"),
              unsigned(target.samples), 1u << key.samples);
         Target& stored = g.targets.emplace(key, target).first->second;
-        ClearNewTarget(stored);
+        ClearNewTarget(stored, outgrown.image ? &outgrown : nullptr);
+        if (outgrown.image) DestroyTarget(outgrown);
         return &stored;
+    }
+
+    // A surface is as tall as its draws reached. A resolve may read further down than that, and
+    // what it finds there must be rows of the image, not past its end.
+    Target* TallEnough(const TargetKey& key, Target* target, uint32_t bottom)
+    {
+        if (std::min(bottom, 4096u) <= target->height) return target;
+        const uint32_t was = target->height, guestFormat = target->guestFormat, width = target->width;
+        Target* const grown = EnsureTarget(key, width, (bottom + 15u) & ~15u, guestFormat);
+        static int told = 0;
+        if (grown && told++ < 20)
+            LOGI("renderer: a resolve reads %u rows of a %ux%u surface at tile %u", bottom, width, was, key.baseTile);
+        return grown;
     }
 
     void ApplySceneScale()
@@ -930,7 +956,7 @@ namespace vk::renderer::detail
 
     // One-shot, on the set-up command buffer: a new target leaves UNDEFINED
     // and is cleared before any frame's render pass loads it.
-    void ClearNewTarget(Target& target)
+    void ClearNewTarget(Target& target, const Target* outgrown)
     {
         VkCommandBufferBeginInfo begin{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -960,6 +986,28 @@ namespace vk::renderer::detail
             value.float32[2] = 0.10f; value.float32[3] = 1.0f;
             vkCmdClearColorImage(cmd, target.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                                  &value, 1, &range);
+        }
+        // The image this one replaces, if it was drawn at the same size and sample count.
+        if (outgrown && outgrown->scale == target.scale && outgrown->samples == target.samples &&
+            outgrown->format == target.format)
+        {
+            const VkImageLayout rest = target.depth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+                                                    : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            const VkPipelineStageFlags stages = target.depth ? kDepthStages : kColourStages;
+            Barrier(cmd, outgrown->image, aspect, rest, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                    target.depth ? kDepthAccess : kColourAccess, VK_ACCESS_TRANSFER_READ_BIT,
+                    stages, VK_PIPELINE_STAGE_TRANSFER_BIT);
+            Barrier(cmd, target.image, aspect, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT,
+                    VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                    VK_PIPELINE_STAGE_TRANSFER_BIT);
+            VkImageCopy copy{};
+            copy.srcSubresource = { aspect, 0, 0, 1 };
+            copy.dstSubresource = copy.srcSubresource;
+            copy.extent = { HostOf(std::min(outgrown->width, target.width), target.scale),
+                            HostOf(std::min(outgrown->height, target.height), target.scale), 1 };
+            vkCmdCopyImage(cmd, outgrown->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                           target.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
         }
         Barrier(cmd, target.image, aspect, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                 target.depth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
