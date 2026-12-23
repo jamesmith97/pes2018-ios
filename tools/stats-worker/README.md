@@ -20,7 +20,8 @@ Setup (Cloudflare dashboard, free plan):
 
 PLAY asks `POST /key` whether the key may play on this device. Each key gets a
 row in `keys` the first time it is used (named after the key's holder) and may
-play on 2 devices. Until the worker has this route, the app lets every key play.
+play on any number of devices (2 until 2026-12-24; in the owner's database the
+trigger `keys_any_device` lifts the older worker's 2 on each new key). Until the worker has this route, the app lets every key play.
 
 Add it to a worker set up before: run the two `keys` / `key_devices` lines of
 `schema.sql` in the D1 Console, then replace the worker's code with `worker.js`
@@ -29,7 +30,7 @@ and Deploy.
 In the D1 Console:
 - Who uses which key: `SELECT k.name, k.revoked, k.max_devices, COUNT(d.device) AS devices FROM keys k LEFT JOIN key_devices d ON d.key = k.id GROUP BY k.id;`
 - Revoke a key: `UPDATE keys SET revoked = 1 WHERE name = 'holder name';`
-- Allow more devices: `UPDATE keys SET max_devices = 3 WHERE name = 'holder name';`
+- Limit one key's devices: `UPDATE keys SET max_devices = 3 WHERE name = 'holder name';`
 - Free a key's devices (the holder changed phones): `DELETE FROM key_devices WHERE key = (SELECT id FROM keys WHERE name = 'holder name');`
 
 Offline, a key that passed the check in the last 7 days still plays.

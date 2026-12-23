@@ -9,7 +9,7 @@
 //        whether a launcher key may play on this device: refused when the owner
 //        revoked it (keys.revoked = 1) or it is already on max_devices other devices.
 const ID = /^[0-9a-f]{32}$/;
-const DEFAULT_MAX_DEVICES = 2;
+const DEFAULT_MAX_DEVICES = 1000000;   // any number of devices, the owner's choice (2026-12-24)
 //   GET  /chat?after=<id>  -> { messages: [{ id, name, text, at, image }] } (the last 60 when after=0)
 //   POST /chat {"device":..,"name":..,"text":..,"image"?: base64 JPEG} -> { ok, reason? }
 //        one message every 3 s per device, one photo every 30 s; chat_bans blocks a device;
