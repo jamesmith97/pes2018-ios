@@ -6,6 +6,7 @@
 #include "crash.h"
 #include "kernel/kernel.h"
 #include "kernel/gate_server.h"
+#include "online/service.h"
 #include "cpk_watch.h"
 #include "pc_model.h"
 #include "guest_memory.h"
@@ -564,9 +565,11 @@ GUEST_HOOK(82EDF140)
 
 // The search screen (netMatching.bin). 82BC2FF8 fills the panel of one side (r4) with
 // the name of the member who has it, out of the list at +0x210 of the matching state
-// (*(+0x6C); 392 bytes each: name +4, pid +0x20, side +0x70). The panel was seen empty
-// during a search, and it never says which team was picked: this logs what the title
-// has for both, the team from the online team data (id +0, name +4) of the match setup.
+// (*(+0x6C); 392 bytes each: name +4, pid +0x20, side +0x70). In a quick match that is
+// all it shows. The same panel can show a team, its emblem and its name (82CA5CB0),
+// which the title does in myClub: here it is asked to for a quick match too. This
+// phone's team is in the online team data (id +0, name +4) of the match setup; the
+// opponent's comes from their phone (online::Service::Introduce).
 namespace
 {
     std::string GuestStdString(uint32_t at)
@@ -577,17 +580,100 @@ namespace
         return text ? std::string(GuestPtr<char>(text), size) : std::string();
     }
 
-    void LogOnlineTeam()
+    struct TeamOfSide { uint32_t id = 0; std::string name; };
+
+    TeamOfSide OnlineTeam()
     {
         const uint32_t root = *GuestPtr<be32>(0x83E1F41Cu);         // what 831CB940 returns
         const uint32_t setup = root ? uint32_t(*GuestPtr<be32>(root + 48)) : 0;
-        if (!setup) return;
+        if (!setup) return {};
         const uint32_t team = setup + 0xE71038u;
         char name[71]{};
         std::memcpy(name, GuestPtr<char>(team + 4), 70);
-        char line[160];
-        std::snprintf(line, sizeof line, "matching: the online team is %08X '%s'", uint32_t(*GuestPtr<be32>(team)), name);
-        kernel::ProbeLog(line);
+        return { *GuestPtr<be32>(team), name };
+    }
+
+    // "team <id> <name>", from one phone to the other.
+    std::string TeamWords(const TeamOfSide& team) { return "team " + std::to_string(team.id) + " " + team.name; }
+    TeamOfSide TeamFromWords(const std::string& words)
+    {
+        unsigned id = 0;
+        int used = 0;
+        if (std::sscanf(words.c_str(), "team %u%n", &id, &used) != 1 || size_t(used) >= words.size()) return {};
+        std::string name = words.substr(size_t(used) + 1, 70);
+        for (char& c : name) if (uint8_t(c) < 0x20) c = ' ';
+        return { id, name };
+    }
+
+    // Which mode the title is in (831B49F0, +40): myClub shows its teams itself, and the
+    // online divisions leave this screen by themselves.
+    bool QuickMatchScreen()
+    {
+        const uint32_t modes = *GuestPtr<be32>(0x83E1E5E4u);
+        if (!modes) return false;
+        const uint32_t mode = *GuestPtr<be32>(modes + 40);
+        return mode != 45 && mode != 55 && mode != 63 && mode != 80 && mode != 86 && mode != 90;
+    }
+
+    // The sides whose name is up and whose team is not. Only the menus' thread is here.
+    struct { uint32_t screen = 0; bool waiting[2]{}; } g_matchUp;
+
+    // 82CA5CB0 (screen, side*, team*): shows the side's team in its panel. The team:
+    // id +0, name +4 (a std::string), four numbers for the chart of play styles +32, the
+    // country +48 (its number, 0xFFFF for none, and two std::strings) and a vector of the
+    // last matches +108, both empty here.
+    void ShowTeam(PPCContext& ctx, uint8_t* base, uint32_t screen, uint32_t side, const TeamOfSide& team)
+    {
+        PPCContext call = ctx;
+        call.r1.u32 = (ctx.r1.u32 - 0x280) & ~15u;
+        const uint32_t frame = call.r1.u32, info = frame + 0x80, text = frame + 0x100, which = frame + 0x150;
+        std::memset(GuestPtr<uint8_t>(frame), 0, 0x180);
+        *GuestPtr<be32>(frame) = ctx.r1.u32;
+        const std::string name = team.name.substr(0, 70);
+        std::memcpy(GuestPtr<char>(text), name.c_str(), name.size() + 1);
+        *GuestPtr<be32>(info) = team.id;
+        *GuestPtr<be32>(info + 4) = text;
+        *GuestPtr<be32>(info + 4 + 16) = uint32_t(name.size());
+        *GuestPtr<be32>(info + 4 + 20) = 79;                       // room: 16 or more is text elsewhere
+        *GuestPtr<be32>(info + 48) = 0xFFFF;
+        *GuestPtr<be32>(info + 48 + 4 + 20) = 15;
+        *GuestPtr<be32>(info + 48 + 32 + 20) = 15;
+        *GuestPtr<be32>(which) = side;
+        call.r3.u64 = screen;
+        call.r4.u64 = which;
+        call.r5.u64 = info;
+        call.r6.u64 = 0;
+        GUEST_FUNC(82CA5CB0)(call, base);
+        ctx.fpscr = call.fpscr;
+    }
+
+    void ShowWaitingTeams(PPCContext& ctx, uint8_t* base)
+    {
+        const uint32_t screen = g_matchUp.screen, state = *GuestPtr<be32>(screen + 0x6C);
+        if (!state) return;
+        PPCContext call = ctx;
+        GUEST_FUNC(82DF29A8)(call, base);
+        const uint32_t me = call.r3.u32;
+        const uint32_t first = *GuestPtr<be32>(state + 0x210), end = *GuestPtr<be32>(state + 0x214);
+        for (uint32_t at = first, k = 0; at + 392 <= end && k < 2; at += 392, ++k)
+        {
+            uint32_t side = *GuestPtr<be32>(at + 0x70);
+            // As 82BC2FF8 has it: a lone player is at home.
+            if (end - first == 392) side = 0;
+            if (side > 1 || !g_matchUp.waiting[side]) continue;
+            TeamOfSide team;
+            if (*GuestPtr<be32>(at + 0x20) == me) team = OnlineTeam();
+            else if (auto* service = online::Get()) team = TeamFromWords(service->Introduction());
+            if (team.id == 0 || team.id > 0x3FFFF || team.name.empty()) continue;
+            g_matchUp.waiting[side] = false;
+            ShowTeam(ctx, base, screen, side, team);
+            if (kernel::OnlineProbe())
+            {
+                char line[160];
+                std::snprintf(line, sizeof line, "matching: side %u shows team %u '%s'", side, team.id, team.name.c_str());
+                kernel::ProbeLog(line);
+            }
+        }
     }
 }
 
@@ -628,9 +714,39 @@ GUEST_HOOK(82BC2FF8)
                                uint32_t(*GuestPtr<be32>(at + 0x70)), GuestStdString(at + 4).c_str());
         }
         kernel::ProbeLog(line);
-        if (side == 0) LogOnlineTeam();
     }
+    const uint32_t screen = ctx.r3.u32, side = ctx.r4.u32;
     GUEST_ORIG(82BC2FF8)(ctx, base);
+    if (side > 1 || !QuickMatchScreen()) return;
+    if (auto* service = online::Get())
+        if (const TeamOfSide mine = OnlineTeam(); mine.id) service->Introduce(TeamWords(mine));
+    if (g_matchUp.screen != screen) g_matchUp = { screen, {} };
+    g_matchUp.waiting[side] = true;
+}
+
+// The search screen, once a frame: the opponent's team may come after their name.
+GUEST_HOOK(82BC3860)
+{
+    const uint32_t screen = ctx.r3.u32;
+    GUEST_ORIG(82BC3860)(ctx, base);
+    if (screen == g_matchUp.screen && (g_matchUp.waiting[0] || g_matchUp.waiting[1])) ShowWaitingTeams(ctx, base);
+}
+
+// (names, string, account): the name Live has for an account, out of what XUserFindUsers
+// answered (24 bytes each: the account, the name), written over the one the game server
+// sent. There is no Live here and every answer is empty, which left players nameless on
+// the search screen: the server's name stays then.
+GUEST_HOOK(82F74060)
+{
+    const uint32_t list = *GuestPtr<be32>(ctx.r3.u32 + 72), count = *GuestPtr<be32>(ctx.r3.u32 + 76);
+    for (uint32_t k = 0; list && k < count && k < 1000; ++k)
+    {
+        if (*GuestPtr<be64>(list + k * 24) != ctx.r5.u64) continue;
+        if (*GuestPtr<uint8_t>(list + k * 24 + 8)) break;
+        ctx.r3.u64 = 0;
+        return;
+    }
+    GUEST_ORIG(82F74060)(ctx, base);
 }
 
 // The session object's own step, once a frame: state +0x48 (1 = being made,

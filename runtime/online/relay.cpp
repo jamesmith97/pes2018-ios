@@ -49,6 +49,7 @@ namespace
     constexpr uint8_t kHello = 1, kHeard = 2, kData = 3, kUnknown = 4;
     constexpr size_t kDataHead = 17;
     constexpr size_t kLargest = 1400;             // bytes of one of the title's datagrams
+    constexpr uint16_t kWords = 0;                // no port of the title's: Introduce()
     constexpr size_t kQueued = 512;               // waiting for a port nobody reads
     constexpr milliseconds kHelloEvery{ 5000 };   // also keeps the phone network's way back open
     constexpr milliseconds kSilence{ 17000 };     // three hellos unanswered: open the socket again
@@ -99,6 +100,14 @@ namespace
         bool Send(uint64_t peer, uint16_t fromPort, uint16_t toPort, const void* bytes, size_t size) override
         {
             if (size > kLargest) return false;
+            if (peer != opponent_)
+            {
+                std::lock_guard g(wordsLock_);
+                opponent_ = peer;
+                introductions_ = 0;
+                introduced_ = {};
+            }
+            if (toPort != kWords) SayWords(peer);
             uint8_t packet[kDataHead + kLargest];
             std::memcpy(packet, kMagic, 4);
             packet[4] = kData;
@@ -130,7 +139,38 @@ namespace
             return it != waiting_.end() && !it->second.empty();
         }
 
+        void Introduce(const std::string& words) override
+        {
+            std::lock_guard g(wordsLock_);
+            words_ = words.substr(0, 200);
+            introductions_ = 0;
+        }
+
+        std::string Introduction() override
+        {
+            std::lock_guard g(wordsLock_);
+            // Not what they said before the last match: their team may be another now.
+            const bool now = heardFrom_ && heardFrom_ == opponent_ && Clock::now() - heardAt_ < std::chrono::seconds(60);
+            return now ? heardWords_ : std::string();
+        }
+
     private:
+        // Once a second for the first half minute with an opponent: a datagram may be
+        // lost, and the other phone may not have been told to listen yet.
+        void SayWords(uint64_t peer)
+        {
+            std::string words;
+            {
+                std::lock_guard g(wordsLock_);
+                const auto now = Clock::now();
+                if (words_.empty() || introductions_ >= 30 || now - introduced_ < milliseconds(1000)) return;
+                introduced_ = now;
+                introductions_++;
+                words = words_;
+            }
+            Send(peer, kWords, kWords, words.data(), words.size());
+        }
+
         void Log(const char* text) { kernel::ProbeLog((std::string("relay: ") + text).c_str()); }
 
         // Resolved anew each time: a phone that went from Wi-Fi to mobile data may
@@ -263,6 +303,14 @@ namespace
                         datagram.fromPort = uint16_t(Take(packet + 13, 2));
                         datagram.toPort = uint16_t(Take(packet + 15, 2));
                         datagram.bytes.assign(packet + kDataHead, packet + got);
+                        if (datagram.toPort == kWords)
+                        {
+                            std::lock_guard g(wordsLock_);
+                            heardFrom_ = datagram.from;
+                            heardAt_ = heard;
+                            heardWords_.assign(datagram.bytes.begin(), datagram.bytes.end());
+                            continue;
+                        }
                         std::lock_guard g(lock_);
                         auto& queue = waiting_[datagram.toPort];
                         if (queue.size() >= kQueued) queue.pop_front();
@@ -288,6 +336,13 @@ namespace
         Clock::time_point arrived_{}, reported_{};
         unsigned arrivals_ = 0, longest_ = 0, late_ = 0;      // milliseconds for longest_
         std::vector<unsigned> trips_;                         // milliseconds
+
+        std::mutex wordsLock_;
+        std::atomic<uint64_t> opponent_{ 0 };
+        std::string words_, heardWords_;
+        uint64_t heardFrom_ = 0;
+        Clock::time_point introduced_{}, heardAt_{};
+        int introductions_ = 0;
 
         std::mutex socketLock_;
         int socket_ = -1;

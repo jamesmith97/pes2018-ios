@@ -80,6 +80,12 @@ namespace online
                                const void* bytes, size_t size) = 0;
         // The next datagram that arrived for `port`, without waiting.
         virtual bool Receive(uint16_t port, Datagram& out) = 0;
+        // Optional: a few words this phone has for whoever it plays, outside the
+        // title's own traffic. Handed over once the title talks to the opponent.
+        // Introduction() is what the present opponent said, empty until it did.
+        virtual void Introduce(const std::string& words) { (void)words; }
+        virtual std::string Introduction() { return {}; }
+
         // Whether Receive() has one for `port`. A service that can't tell says
         // yes: the title then asks and hears that there is none.
         virtual bool Waiting(uint16_t port) { (void)port; return true; }
