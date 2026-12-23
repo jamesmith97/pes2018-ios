@@ -59,13 +59,20 @@ namespace vk::renderer::detail
     // first resolve of a frame moves on to the next one; the rest of the frame
     // -- the second shadow cascade, the draws that sample it -- get that same
     // one back.
+    //
+    // PES17_RESOLVE_COPIES=1 keeps one image an address, for a phone short of memory (the copies
+    // are a third of what the renderer holds there). A resolve waits for the draws that read
+    // the image before (the barrier each starts with), so what the second and third copy buy
+    // is only that the GPU may work on two frames at once.
     Resolved& ResolveCopyFor(uint32_t destination)
     {
+        static const uint32_t copies = uint32_t(std::clamp<uint64_t>(
+            env::Number("PES17_RESOLVE_COPIES", kFrameSlots), 1, kFrameSlots));
         ResolveRing& ring = g.resolvedTo[destination];
         if (ring.frame != g.frames)
         {
             ring.frame = g.frames;
-            ring.newest = (ring.newest + 1) % kFrameSlots;
+            ring.newest = (ring.newest + 1) % copies;
         }
         return ring.copies[ring.newest];
     }
@@ -292,7 +299,7 @@ namespace vk::renderer::detail
     // myClub member list, and the footprint only ever grew. Once an address has been
     // left alone for a while, a draw or a swap reads only the newest copy (TextureSetFor), and not
     // even that once it was written back to guest memory. A copy that is still the only place its
-    // picture exists always stays.
+    // picture exists stays for as long as the title keeps the memory it is in.
     void ReleaseIdleResolves()
     {
         constexpr uint64_t kEvery = 120, kIdleFrames = 300;
@@ -311,9 +318,12 @@ namespace vk::renderer::detail
         {
             if (ring.frame == UINT64_MAX || g.frames - ring.frame < kIdleFrames) continue;
             const bool shown = ring.shown && g.frames - ring.shown < kIdleFrames;
+            // Nor is a picture read again whose memory the title has given back.
+            const kernel::BankBlock& block = ring.copies[ring.newest].block;
+            const bool freed = block.serial && !kernel::WhileLive(block, [] {});
             for (uint32_t i = 0; i < kFrameSlots; i++)
             {
-                if (i == ring.newest && (shown || !ring.copies[i].writtenBack)) continue;
+                if (i == ring.newest && (shown || !(ring.copies[i].writtenBack || freed))) continue;
                 for (Resolved* r : { &ring.copies[i], &ring.exact[i] })
                     if (r->image) { idle.push_back(r); bytes += BytesOf(*r); }
             }
@@ -351,11 +361,12 @@ namespace vk::renderer::detail
         for (const Staging& s : g_spareStaging) staging += s.bytes;
         const vk::imagememory::Totals images = vk::imagememory::Held();
         LOGI("mem: textures %llu MB in %llu MB of blocks and %llu MB alone; %llu resolve images %llu MB;"
-             " write-back buffers %llu MB; %zu targets %llu MB",
+             " write-back buffers %llu MB; %zu targets %llu MB; arena %u MB, a frame's most %u KB of %u KB",
              (unsigned long long)(vk::textures::LiveBytes() >> 20), (unsigned long long)(images.blockBytes >> 20),
              (unsigned long long)(images.aloneBytes >> 20), (unsigned long long)count,
              (unsigned long long)(resolves >> 20), (unsigned long long)(staging >> 20), g.targets.size(),
-             (unsigned long long)(targets >> 20));
+             (unsigned long long)(targets >> 20), g.arenaBytes >> 20, uint32_t(g.arenaPeak >> 10),
+             uint32_t(g.arenaSlotBytes >> 10));
     }
 
     // The copy's pixels into guest memory as the Xenos stores them: 2D tiled, with the R/B
@@ -627,6 +638,7 @@ void vk::renderer::Resolve(const gpu::RegisterFile& r)
         height = std::min(height, into.height > destY ? into.height - destY : 0u);
         const bool keep = into.writtenFrame == g.frames;
         into.writtenFrame = g.frames;
+        into.block = kernel::BlockOver(kernel::FromPhysical(surfaceBase));
 
         constexpr VkImageAspectFlags kBoth =
             VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
@@ -809,6 +821,7 @@ void vk::renderer::Resolve(const gpu::RegisterFile& r)
     // What the destination's memory holds now, to tell later whether the title wrote there.
     into.memoryBytes = std::min(surfaceWidth * surfaceHeight * 4u, 8u << 20);
     into.memorySignature = SampleGuestMemory(destination, into.memoryBytes);
+    into.block = kernel::BlockOver(kernel::FromPhysical(destination));
     {
         // Every destination's first resolve, for working out what the title
         // composes on the GPU and reads back as a texture (kits, previews).

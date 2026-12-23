@@ -413,6 +413,7 @@ namespace vk::renderer::detail
             g.dynScale.Frame();
         }
         if (worldDrawn) ApplySceneScale();
+        ReleaseIdleTargets();
         pacing::Note(pacing::kFrame, worldDrawn ? 1 : 0);
         stutters::Finished(g.frames, worldDrawn);
         report::Frame(worldDrawn);

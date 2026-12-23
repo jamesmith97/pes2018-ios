@@ -25,6 +25,7 @@
 #include "../registers.h"
 #include "../texture.h"
 #include "../../env.h"
+#include "../../kernel/kernel.h"
 #include "../../stutters.h"
 #include "../../words_hash.h"
 
@@ -129,6 +130,7 @@ namespace vk::renderer::detail
         uint64_t clearedAtDraw = UINT64_MAX;
         // The frame that clear happened in, for the pass trace.
         uint64_t depthClearedIn = UINT64_MAX;
+        uint64_t usedFrame = 0;     // the last frame that drew into it or read it (FindTarget)
     };
 
     struct Shader
@@ -221,6 +223,9 @@ namespace vk::renderer::detail
         // menu tiles' atlas and the fetch kept reading the portrait render).
         uint64_t memorySignature = 0;
         uint32_t memoryBytes = 0;
+        // The title's memory it stands for (serial 0: not known). Once that is freed, whatever
+        // is fetched from there is something else.
+        kernel::BankBlock block;
         // The frame the last resolve landed in this image. The first resolve
         // of a frame may discard what was there; a later one -- the second
         // shadow cascade -- must keep it.
@@ -784,6 +789,7 @@ namespace vk::renderer::detail
     void NoteCompleted();
     // Destroying an image the GPU may still use.
     void ReleaseIdleResolves();
+    void ReleaseIdleTargets();
     bool RetireBeforeDestroy();
     // Moves the scene scale to where the dynamic controller has it, rebuilding the
     // full-frame surfaces at the new size. At a frame boundary, after a frame that

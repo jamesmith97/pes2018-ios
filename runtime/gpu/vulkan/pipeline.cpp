@@ -911,6 +911,16 @@ namespace
             std::lock_guard lock(vk::pipeline::CacheMutex());
             size_t size = 0;
             if (vkGetPipelineCacheData(g.device, g.cache, &size, nullptr) != VK_SUCCESS || !size) return;
+#if defined(PES17_IOS)
+            // A copy of the whole cache is made here and another by the driver: with little left
+            // iOS ends the app for it. What is not written is only compiled again another day.
+            const uint32_t left = android::perf::AvailableMemoryMB();
+            if (left && left < 150 + 3 * (size >> 20))
+            {
+                LOGI("pipeline: %u MB left; not writing the %zu MB pipeline cache now", left, size >> 20);
+                return;
+            }
+#endif
             data.resize(size);
             if (vkGetPipelineCacheData(g.device, g.cache, &size, data.data()) != VK_SUCCESS) return;
             data.resize(size);

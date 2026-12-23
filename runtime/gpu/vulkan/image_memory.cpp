@@ -1,5 +1,6 @@
 // See image_memory.h.
 #include "image_memory.h"
+#include "../../env.h"
 
 #ifdef PES17_HAVE_VULKAN
 
@@ -44,12 +45,21 @@ namespace
     }
 }
 
+VkDeviceSize vk::imagememory::BlockBytes()
+{
+    static const VkDeviceSize bytes = [] {
+        const uint64_t mb = env::Number("PES17_IMAGE_BLOCK_MB");
+        return mb ? VkDeviceSize(mb) << 20 : kBlockBytes;
+    }();
+    return bytes;
+}
+
 Range vk::imagememory::Allocate(VkDevice device, const VkMemoryRequirements& needs, uint32_t type)
 {
     Range range;
     range.size = needs.size;
     const VkDeviceSize alignment = needs.alignment ? needs.alignment : 1;
-    if (needs.size > kBlockBytes / 4)
+    if (needs.size > BlockBytes() / 4)
     {
         VkMemoryAllocateInfo allocate{ VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO };
         allocate.allocationSize = needs.size;
@@ -66,7 +76,7 @@ Range vk::imagememory::Allocate(VkDevice device, const VkMemoryRequirements& nee
     {
         const uint32_t index = (g_last + n) % count;
         Block& block = g_blocks[index];
-        if (!block.memory || block.type != type || kBlockBytes - block.used < needs.size) continue;
+        if (!block.memory || block.type != type || BlockBytes() - block.used < needs.size) continue;
         if (!Carve(block, needs.size, alignment, range.offset)) continue;
         range.memory = block.memory;
         range.block = g_last = index;
@@ -79,7 +89,7 @@ Range vk::imagememory::Allocate(VkDevice device, const VkMemoryRequirements& nee
     if (index == count) g_blocks.emplace_back();
     Block& block = g_blocks[index];
     VkMemoryAllocateInfo allocate{ VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO };
-    allocate.allocationSize = kBlockBytes;
+    allocate.allocationSize = BlockBytes();
     allocate.memoryTypeIndex = type;
     if (vkAllocateMemory(device, &allocate, nullptr, &block.memory) != VK_SUCCESS)
     {
@@ -89,9 +99,9 @@ Range vk::imagememory::Allocate(VkDevice device, const VkMemoryRequirements& nee
     block.type = type;
     block.used = 0;
     block.free.clear();
-    block.free[0] = kBlockBytes;
+    block.free[0] = BlockBytes();
     g_totals.blocks++;
-    g_totals.blockBytes += kBlockBytes;
+    g_totals.blockBytes += BlockBytes();
     Carve(block, needs.size, alignment, range.offset);
     range.memory = block.memory;
     range.block = g_last = index;
@@ -139,12 +149,12 @@ void vk::imagememory::Free(VkDevice device, Range& range)
     if (block.used) return;
     for (const Block& other : g_blocks)
         if (&other != &block && other.memory && other.type == block.type &&
-            kBlockBytes - other.used >= kBlockBytes / 4)
+            BlockBytes() - other.used >= BlockBytes() / 4)
         {
             vkFreeMemory(device, block.memory, nullptr);
             block = Block{};
             g_totals.blocks--;
-            g_totals.blockBytes -= kBlockBytes;
+            g_totals.blockBytes -= BlockBytes();
             return;
         }
 }

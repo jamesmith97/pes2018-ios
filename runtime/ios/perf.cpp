@@ -162,7 +162,9 @@ void android::perf::RestoreMemory()
 // about to start ending processes, and this one is the biggest.
 void android::perf::TrimMemory(int level)
 {
-    vk::pipeline::SaveCache();
+    // The pipeline cache is not written here, as it once was: handing it over takes a second
+    // copy of every shader (21-43 MB in players' logs), at the moment there is least room for
+    // it and every 20 seconds after. It is written as pipelines are made and on leaving the app.
     const uint64_t budget = vk::textures::Budget();
     if (budget && !g_fullTextureBudget) g_fullTextureBudget = budget;
     if (level >= 15 && g_fullTextureBudget)

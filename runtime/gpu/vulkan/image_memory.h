@@ -8,7 +8,7 @@
 // them a few kilobytes. An allocation of its own for each is what a driver is
 // worst at: freeing one took over half a millisecond here with forty thousand
 // live, and some drivers allow only 4096 at all. A block is one allocation of
-// kBlockBytes of one memory type, and a texture gets a range of it, so
+// BlockBytes() of one memory type, and a texture gets a range of it, so
 // releasing a texture is bookkeeping and never a call into the driver. What
 // does not fit a quarter of a block gets an allocation of its own.
 //
@@ -21,6 +21,9 @@ namespace vk::imagememory
 #else
     constexpr VkDeviceSize kBlockBytes = 64ull << 20;
 #endif
+    // PES17_IMAGE_BLOCK_MB overrides it. A block stays while one texture on it does: on a phone
+    // short of memory 160 MB of blocks held 80 MB of textures, and small ones empty sooner.
+    VkDeviceSize BlockBytes();
 
     struct Range
     {

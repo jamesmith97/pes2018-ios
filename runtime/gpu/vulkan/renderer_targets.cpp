@@ -276,7 +276,30 @@ namespace vk::renderer::detail
     Target* FindTarget(const TargetKey& key)
     {
         auto found = g.targets.find(key);
-        return found == g.targets.end() ? nullptr : &found->second;
+        if (found == g.targets.end()) return nullptr;
+        found->second.usedFrame = g.frames;
+        return &found->second;
+    }
+
+    // Surfaces nothing has drawn into or read for a while go: each screen of the title has its
+    // own, and those of a match stayed through the menus after it (87 MB in the menus of a phone
+    // that ran out, against 26 MB before its first match). One the title comes back to is made
+    // again and cleared, as it is the first time.
+    void ReleaseIdleTargets()
+    {
+        constexpr uint64_t kEvery = 300, kIdleFrames = 1800;
+        if (g.frames % kEvery) return;
+        const auto idle = [](const Target& target) { return g.frames - target.usedFrame >= kIdleFrames; };
+        size_t count = 0;
+        for (const auto& [key, target] : g.targets) count += idle(target);
+        if (!count || !RetireBeforeDestroy()) return;
+        for (auto found = g.targets.begin(); found != g.targets.end();)
+        {
+            if (!idle(found->second)) { ++found; continue; }
+            DestroyTarget(found->second);
+            found = g.targets.erase(found);
+        }
+        LOGI("renderer: released %zu idle targets, %zu kept", count, g.targets.size());
     }
 
     void DestroySingle(Target& target)
@@ -486,7 +509,10 @@ namespace vk::renderer::detail
         auto found = g.targets.find(key);
         if (found != g.targets.end() &&
             found->second.width >= width && found->second.height >= height)
+        {
+            found->second.usedFrame = g.frames;
             return &found->second;
+        }
 
         Target outgrown;
         if (found != g.targets.end())
@@ -508,6 +534,7 @@ namespace vk::renderer::detail
         target.format = VkFormat(key.format);
         target.guestFormat = guestFormat;
         target.samples = HostSamples(key.samples);
+        target.usedFrame = g.frames;
         if (target.format == VK_FORMAT_UNDEFINED)
         {
             if (outgrown.image) DestroyTarget(outgrown);

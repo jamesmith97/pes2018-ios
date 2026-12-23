@@ -486,6 +486,7 @@ namespace
                                          "PES17_NO_MSAA", "PES17_MSAA", "PES17_BC_ASTC",
                                          "PES17_FXAA", "PES17_SHADOW_SCALE", "PES17_FORCE_ANISO", "PES17_LOD_BIAS",
                                          "PES17_TEXTURE_STORE", "PES17_TEXTURE_STORE_MB", "PES17_ASPECT", "PES17_FRAMEGEN",
+                                         "PES17_RESOLVE_COPIES", "PES17_IMAGE_BLOCK_MB", "MVK_CONFIG_SHADER_COMPRESSION_ALGORITHM",
                                          "PES18_ONLINE_PROBE", "PES18_ONLINE_SERVER" };
         for (const char* key : optionalKeys) unsetenv(key);
         // Settings.bundle's DefaultValues only reach NSUserDefaults once the
@@ -610,7 +611,9 @@ namespace
         // the iPhone 11) always gets them: RGBA8 textures are what runs such a
         // phone out of memory first, and the setting is easy to miss.
         const uint32_t allowedMB = android::perf::AvailableMemoryMB();
-        const bool lowMemory = allowedMB < 3500;
+        // The player can ask for the same on a phone with more ("memory_saver").
+        const bool memorySaver = [d boolForKey:@"memory_saver"];
+        const bool lowMemory = allowedMB < 3500 || memorySaver;
         if (lowMemory && ![d boolForKey:@"astc"])
             LOGI("ios: %u MB allowed; compressed textures on regardless of the setting", allowedMB);
 
@@ -633,10 +636,17 @@ namespace
             setenv("PES17_TEXTURE_BUDGET_MB", buf, 1);
             setenv("PES17_ARENA_MB", "128", 1);
             setenv("PES17_NO_SHADOW", "1", 1);
+            // None of these changes the picture: one image for each surface the title copies
+            // instead of three, smaller blocks for textures, and the text of the compiled
+            // shaders, which MoltenVK keeps to write its cache, compressed (LZFSE).
+            setenv("PES17_RESOLVE_COPIES", "1", 0);
+            setenv("PES17_IMAGE_BLOCK_MB", "4", 0);
+            setenv("MVK_CONFIG_SHADER_COMPRESSION_ALGORITHM", "1", 0);
             // No forced dynamic resolution: the resolution only moves when the
             // player turns that setting on (owner's rule, 2026-12-22).
-            LOGI("ios: low-RAM profile (%u MB allowed): textures %u MB, arena 128 MB,"
-                 " no vertex shadow", allowedMB, tightTexMB);
+            LOGI("ios: low-RAM profile (%u MB allowed%s): textures %u MB, arena 128 MB,"
+                 " no vertex shadow, one resolve copy, 4 MB texture blocks",
+                 allowedMB, memorySaver ? ", asked for by the player" : "", tightTexMB);
         }
         // 1080p decoded to RGBA8 is four times the texture memory of ASTC, and
         // that is what tipped a 6 GB A16 into repeated iOS memory warnings: the
@@ -4917,6 +4927,9 @@ static NSString* PESSizeText(unsigned long long n)
                 @{@"title":PESTr(@"60 FPS · ลื่นไหล"), @"value":@"60"},
                 @{@"title":PESTr(@"30 FPS · ประหยัดแบต เย็นที่สุด"), @"value":@"30"},
                 @{@"title":PESTr(@"30 FPS + สร้างเฟรมเพิ่ม · ภาพลื่นแบบ 60"), @"value":@"30fg"}]},
+            @{@"key":@"memory_saver", @"title":PESTr(@"ประหยัดแรม (เปิดเกมใหม่จึงมีผล)"), @"options":@[
+                @{@"title":PESTr(@"อัตโนมัติ · เปิดเองในเครื่องแรมน้อย"), @"value":@NO},
+                @{@"title":PESTr(@"เปิดเสมอ"), @"value":@YES}]},
             @{@"key":@"thermal_protection", @"title":PESTr(@"ระบบป้องกันความร้อนอัตโนมัติ"), @"options":@[
                 @{@"title":PESTr(@"เปิด · ลดภาระเมื่อเครื่องร้อน"), @"value":@YES},
                 @{@"title":PESTr(@"ปิด · ใช้ค่ากราฟิกตามปกติ"), @"value":@NO}]},
@@ -5177,6 +5190,9 @@ static NSString* PESSizeText(unsigned long long n)
                 @{@"title":PESTr(@"60 FPS · ลื่นไหล"), @"value":@"60"},
                 @{@"title":PESTr(@"30 FPS · ประหยัดแบต เย็นที่สุด"), @"value":@"30"},
                 @{@"title":PESTr(@"30 FPS + สร้างเฟรมเพิ่ม · ภาพลื่นแบบ 60"), @"value":@"30fg"}]},
+            @{@"key":@"memory_saver", @"title":PESTr(@"ประหยัดแรม (เปิดเกมใหม่จึงมีผล)"), @"options":@[
+                @{@"title":PESTr(@"อัตโนมัติ · เปิดเองในเครื่องแรมน้อย"), @"value":@NO},
+                @{@"title":PESTr(@"เปิดเสมอ"), @"value":@YES}]},
             @{@"key":@"thermal_protection", @"title":PESTr(@"ระบบป้องกันความร้อนอัตโนมัติ"), @"options":@[
                 @{@"title":PESTr(@"เปิด · ลดภาระเมื่อเครื่องร้อน"), @"value":@YES},
                 @{@"title":PESTr(@"ปิด · ใช้ค่ากราฟิกตามปกติ"), @"value":@NO}]},
