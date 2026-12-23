@@ -63,7 +63,6 @@
 "Manual passing" = "การส่งบอลแมนนวล";
 "Full pad" = "จอยเต็มรูปแบบ";
 "Two players (touch + controller)" = "เล่น 2 คน (ปุ่มบนจอ + จอย)";
-"Haptics" = "การสั่นตอบสนอง";
 "Behaviour" = "พฤติกรรม";
 "Pause when leaving: a notification, Control Centre or the app switcher presses START first, so the match is paused when you come back." = "หยุดเกมเมื่อออกจากแอป: เมื่อมีการแจ้งเตือน ศูนย์ควบคุม หรือสลับแอป ระบบจะกดปุ่มเริ่มให้ก่อน เมื่อกลับมาแมตช์จึงหยุดอยู่";
 "Pause when leaving" = "หยุดเกมเมื่อออกจากแอป";

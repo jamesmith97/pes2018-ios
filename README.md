@@ -170,7 +170,7 @@ Two layouts, switched with the **PAD / GEST** button at the top:
     | THROUGH | Through ball · *Keeper out* | Lofted through ball | – | – | – |
     | SHOOT | Shot · *Team press* | Chip | Placed shot | Fake shot | Low shot |
 
-    While a button is held, a small ring of four segments shows what each swipe does; the chosen one lights up, with a firm vibration. Every swipe can be changed in Settings.
+    While a button is held, a small ring of four segments shows what each swipe does; the chosen one lights up. Every swipe can be changed in Settings.
   - **Skill area (upper right, dashed):** swipe for skill moves. Double-tap, then swipe, for a teammate's run.
   - **Small buttons:** SWITCH (change player), CANCEL, TACTICS (shows the d-pad), BACK, START, PAD, EDIT.
   - **Set pieces (experimental):** tap **SET** at a dead ball. With your ball the big buttons work as
@@ -239,7 +239,6 @@ The more detailed **touch-control** options (button mapping, swipe actions, gest
 | **Set piece button** | Shows the SET button | On |
 | **Manual passing** | Adds the manual-control button to every pass and shot (no aim assist) | Off |
 | **Full pad** | Start with the classic pad instead of the gestures | Off |
-| **Haptics** | A firm tap when a swipe registers, a light one for a plain press | On |
 
 ### Behaviour and saves
 

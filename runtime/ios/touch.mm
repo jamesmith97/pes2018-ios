@@ -467,7 +467,7 @@ static __weak PESTouchControls* g_controls;   // for +tapStart
     std::vector<Control> _controls;
     Radial _pass, _through, _shoot;
     std::vector<Pulse> _pulses;
-    bool _fullPad, _tactics, _manual, _haptics, _setPiece, _finder;
+    bool _fullPad, _tactics, _manual, _setPiece, _finder;
     Sit _sit;                   // the dead ball picked with the chips, Play for none
     bool _sitDefend;            // the other side's
     double _sitEndAt;           // back to open play after the kick
@@ -483,8 +483,6 @@ static __weak PESTouchControls* g_controls;   // for +tapStart
     double _lastEditTapAt;
     double _decide, _swipe;
     CADisplayLink* _tick;
-    UIImpactFeedbackGenerator* _bump;    // a light tap: plain presses and small buttons
-    UIImpactFeedbackGenerator* _thump;   // a firmer one: a swipe option taken
 
     // The floating left stick.
     UITouch* _stickTouch;
@@ -529,7 +527,6 @@ static __weak PESTouchControls* g_controls;   // for +tapStart
     NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
     _fullPad = [d objectForKey:@"full_pad"] ? [d boolForKey:@"full_pad"] : YES;
     _manual = [d boolForKey:@"manual_pass"];
-    _haptics = [d objectForKey:@"haptics"] ? [d boolForKey:@"haptics"] : YES;
     const NSInteger ms = [d objectForKey:@"gesture_ms"] ? [[d stringForKey:@"gesture_ms"] integerValue] : 500;
     // 200-800 ms, 500 by default: a thumb that pauses to think before it
     // swipes is still a swipe (a still press starts pressing once this has passed).
@@ -561,13 +558,6 @@ static __weak PESTouchControls* g_controls;   // for +tapStart
             _map[k][i] = a == Act::Count ? kDefaultMap[k][i] : a;
         }
     _skillLastEnd = -1;
-    if (_haptics)
-    {
-        _bump = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
-        _thump = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleHeavy];
-        [_bump prepare];
-        [_thump prepare];
-    }
     _slot = int(std::clamp<NSInteger>([d integerForKey:@"touch_slot"], 1, 3));
     [self loadPlacements];
 
@@ -740,20 +730,6 @@ static __weak PESTouchControls* g_controls;   // for +tapStart
     _fullPad = [d objectForKey:@"full_pad"] ? [d boolForKey:@"full_pad"] : YES;
     _tactics = false;
     _manual = [d boolForKey:@"manual_pass"];
-    const BOOL haptics = [d objectForKey:@"haptics"] ? [d boolForKey:@"haptics"] : YES;
-    if (haptics != _haptics) {
-        if (haptics) {
-            _bump = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
-            _thump = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleHeavy];
-            [_bump prepare];
-            [_thump prepare];
-        } else {
-            _bump = nil;
-            _thump = nil;
-        }
-        _haptics = haptics;
-    }
-
     LoadRoles(d);
     [self layOut];
     [self showLayout];
@@ -1293,10 +1269,6 @@ static __weak PESTouchControls* g_controls;   // for +tapStart
         t += kTap + kGap;
     }
     r.faceFrom = t;
-    // Feel which it became: a swipe option gets a firm knock, a plain press a
-    // light one, so a swipe that did not register is felt at once.
-    if (sector == Sector::None) [_bump impactOccurredWithIntensity:0.6];
-    else [_thump impactOccurredWithIntensity:1.0];
     // One line a press, for checking that a touch became what it should.
     LOGI("touch: %s %s -> buttons %04X%s%s, face %04X after %d tap(s), at %+.0f ms", r.label,
          sector == Sector::None ? "tap" : sector == Sector::Up ? "up" : sector == Sector::Down ? "down"
@@ -1659,8 +1631,6 @@ static __weak PESTouchControls* g_controls;   // for +tapStart
             if (r->owner) LOGW("touch: %s is already held; a second finger on it is ignored", r->label);
             if (!r->owner)
             {
-                [_thump prepare];
-                [_bump prepare];
                 r->owner = touch;
                 r->start = p;
                 r->began = now;
@@ -1685,7 +1655,6 @@ static __weak PESTouchControls* g_controls;   // for +tapStart
             case Action::Reset: case Action::Grow: case Action::Shrink: case Action::StickHome: case Action::SkillArea: break;
             case Action::SetPiece: break;
             case Action::Slot:
-                if (_bump) [_bump impactOccurred];
                 [self useSlot:c->code];
                 [self showLayout];
                 [self drawState];
@@ -1717,7 +1686,6 @@ static __weak PESTouchControls* g_controls;   // for +tapStart
                 c->shape.fillColor = Held();
                 break;
             }
-            [_bump impactOccurred];
             continue;
         }
         if (!_fullPad && !(_placed.count("SKILLS") && _placed["SKILLS"].hidden) && CGRectContainsPoint(_skillArea, p))

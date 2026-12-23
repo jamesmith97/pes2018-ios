@@ -341,7 +341,6 @@ NSString* PESTr(NSString* thai)
         @"ปกติ 70%": @"Normal 70%",
         @"ทึบ 100%": @"Solid 100%",
         @"การควบคุม": @"Controls",
-        @"การสั่นตอบสนอง": @"Haptic feedback",
         @"ส่งบอลแบบกำหนดทิศทาง": @"Directional passing",
         @"แสดงปุ่มควบคุมเต็มรูปแบบ": @"Show the full control layout",
         @"เล่น 2 คน (ปุ่มบนจอ + จอย)": @"2 players (on-screen + controller)",

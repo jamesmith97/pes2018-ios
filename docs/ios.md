@@ -95,7 +95,6 @@ read when the game starts, so close the app fully after changing it.
 | Set piece button | shows SET, which swaps in the set-piece layout |
 | Manual passing | touch passes and shots hold LT (no aim assist) |
 | Full pad | start with the classic layout instead of the gestures |
-| Haptics | a firm knock when a swipe option is taken, a light one for a plain press |
 | Pause when leaving | START is pressed when a notification, Control Centre or the app switcher takes over (on by default) |
 | Backups kept | how many copies of `saves/` are kept in `backups/` |
 

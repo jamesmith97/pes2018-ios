@@ -497,7 +497,7 @@ namespace
             [d setBool:YES forKey:@"pes17_full_pad_default_v1"];
         }
         [d registerDefaults:@{ @"resolution": @"native", @"widescreen": @YES, @"framerate": @"60", @"thermal_protection": @YES,
-                               @"manual_pass": @NO, @"full_pad": @YES, @"haptics": @YES, @"pad_player2": @NO,
+                               @"manual_pass": @NO, @"full_pad": @YES, @"pad_player2": @NO,
                                @"backups_kept": @"5", @"astc": @YES, @"gesture_ms": @"500", @"swipe_distance": @"medium",
                                @"msaa": @YES, @"aniso": @"16", @"fsr_sharpness": @"0.2", @"colour": @"natural",
                                @"brightness": @"normal", @"ball_size": @"1", @"show_fps": @YES, @"show_ball": @YES, @"fps_top_right": @NO, @"hud_fps_size": @13, @"hud_thermal_thickness": @5,
@@ -4937,8 +4937,6 @@ static NSString* PESSizeText(unsigned long long n)
     } else {
         heading = PESTr(@"การควบคุม");
         items = @[
-            @{@"key":@"haptics", @"title":PESTr(@"การสั่นตอบสนอง"), @"options":@[
-                @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]},
             @{@"key":@"manual_pass", @"title":PESTr(@"ส่งบอลแบบกำหนดทิศทาง"), @"options":@[
                 @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]},
             @{@"key":@"full_pad", @"title":PESTr(@"แสดงปุ่มควบคุมเต็มรูปแบบ"), @"options":@[
@@ -5199,8 +5197,6 @@ static NSString* PESSizeText(unsigned long long n)
     } else {
         heading = PESTr(@"การควบคุม");
         items = @[
-            @{@"key":@"haptics", @"title":PESTr(@"การสั่นตอบสนอง"), @"options":@[
-                @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]},
             @{@"key":@"manual_pass", @"title":PESTr(@"ส่งบอลแบบกำหนดทิศทาง"), @"options":@[
                 @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]},
             @{@"key":@"full_pad", @"title":PESTr(@"แสดงปุ่มควบคุมเต็มรูปแบบ"), @"options":@[
@@ -5302,7 +5298,7 @@ static NSString* PESSizeText(unsigned long long n)
     ApplyUserSettings();
     if ([key isEqualToString:@"thermal_protection"])
         UpdateThermalStatus(); // apply the current iOS thermal state immediately, without waiting for another notification
-    if ([key isEqualToString:@"haptics"] || [key isEqualToString:@"manual_pass"] ||
+    if ([key isEqualToString:@"manual_pass"] ||
         [key isEqualToString:@"full_pad"] || [key isEqualToString:@"button_type"])
         [_touch reloadSettings];
     if ([key isEqualToString:@"hud_fps_size"] || [key isEqualToString:@"hud_thermal_thickness"] ||

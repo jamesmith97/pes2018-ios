@@ -507,16 +507,6 @@
 			<string>PSToggleSwitchSpecifier</string>
 		</dict>
 		<dict>
-			<key>DefaultValue</key>
-			<true/>
-			<key>Key</key>
-			<string>haptics</string>
-			<key>Title</key>
-			<string>Haptics</string>
-			<key>Type</key>
-			<string>PSToggleSwitchSpecifier</string>
-		</dict>
-		<dict>
 			<key>FooterText</key>
 			<string>Pause when leaving: a notification, Control Centre or the app switcher presses START first, so the match is paused when you come back.</string>
 			<key>Title</key>
