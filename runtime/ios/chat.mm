@@ -243,7 +243,15 @@ namespace
     [card addSubview:_send];
 
     UILayoutGuide* safe = self.view.safeAreaLayoutGuide;
-    _bottom = [card.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-8];
+    // The card reaches the bottom of the screen unless the keyboard is in the way.
+    // The system's own guide says where the keyboard is; the notifications below
+    // alone were seen to leave the text field underneath it.
+    _bottom = [card.bottomAnchor constraintLessThanOrEqualToAnchor:safe.bottomAnchor constant:-8];
+    NSLayoutConstraint* fill = [card.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-8];
+    fill.priority = UILayoutPriorityDefaultHigh;
+    fill.active = YES;
+    if (@available(iOS 15.0, *))
+        [card.bottomAnchor constraintLessThanOrEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor constant:-8].active = YES;
     [NSLayoutConstraint activateConstraints:@[
         [card.topAnchor constraintEqualToAnchor:safe.topAnchor constant:8],
         _bottom,
@@ -290,8 +298,10 @@ namespace
         [_send.heightAnchor constraintEqualToConstant:38],
     ]];
 
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(keyboardChanged:)
-                                               name:UIKeyboardWillChangeFrameNotification object:nil];
+    for (NSNotificationName name in @[ UIKeyboardWillChangeFrameNotification, UIKeyboardDidShowNotification ])
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(keyboardChanged:) name:name object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(keyboardHides:)
+                                               name:UIKeyboardWillHideNotification object:nil];
 }
 
 - (void)viewDidAppear:(BOOL)animated
@@ -325,10 +335,27 @@ namespace
 - (void)keyboardChanged:(NSNotification*)n
 {
     const CGRect end = [n.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+    if (CGRectIsEmpty(end)) return;   // says nothing about where the keyboard is
     const CGFloat overlap = MAX(0.0, CGRectGetMaxY(self.view.bounds) - [self.view convertRect:end fromView:nil].origin.y
                                      - self.view.safeAreaInsets.bottom);
+    [self liftCard:overlap];
+}
+
+- (void)keyboardHides:(NSNotification*)n { [self liftCard:0]; }
+
+// Someone reading the newest messages keeps seeing them as the list gets shorter.
+- (void)liftCard:(CGFloat)overlap
+{
+    UITableView* t = _table;
+    const bool atEnd = t.contentOffset.y + t.bounds.size.height - t.adjustedContentInset.bottom >= t.contentSize.height - 80;
     _bottom.constant = -8 - overlap;
-    [UIView animateWithDuration:0.25 animations:^{ [self.view layoutIfNeeded]; }];
+    [UIView animateWithDuration:0.25 animations:^{
+        [self.view layoutIfNeeded];
+        const NSInteger rows = [t numberOfRowsInSection:0];
+        if (atEnd && rows > 0)
+            [t scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:rows - 1 inSection:0]
+                     atScrollPosition:UITableViewScrollPositionBottom animated:NO];
+    }];
 }
 
 - (void)askName
