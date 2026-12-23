@@ -1623,6 +1623,26 @@ namespace
         }
     }
 
+    // Images nothing has drawn with for a minute and a half go too, though their memory still
+    // holds them: the menus' pictures stayed through the whole match that followed, and the
+    // match's through the menus, until the budget was full (757 MB after one match). One that is
+    // wanted again is read again from the title's memory, as after Evict. Looked at seldom and
+    // let go only in quantity, since the GPU has to finish its work before they are destroyed.
+    void ReleaseLongIdle()
+    {
+        constexpr uint64_t kEvery = 300, kLongIdle = 2700;
+        constexpr uint64_t kWorthwhile = 16ull << 20;
+        if (g.frame % kEvery || !g.doomed.empty()) return;
+        auto longIdle = [](const Image& image) { return Idle(image) && g.frame - image.lastBound >= kLongIdle; };
+        uint64_t bytes = 0, count = 0;
+        for (const Image& image : g.images) if (longIdle(image)) bytes += image.bytes;
+        if (bytes < kWorthwhile) return;
+        for (size_t i = 0; i < g.images.size(); i++)
+            if (longIdle(g.images[i])) { Release(uint64_t(i + 1)); count++; }
+        LOGI("textures: released %llu unused for long (%llu MB), %llu MB kept", (unsigned long long)count,
+             (unsigned long long)(bytes >> 20), (unsigned long long)(g.liveBytes >> 20));
+    }
+
     // Past the budget, the idle images bound longest ago go, down to three
     // quarters of it.
     void Evict()
@@ -1768,6 +1788,7 @@ void vk::textures::NewFrame()
         if (g.liveBytes > g.budget) Evict();
     }
     SweepImages();
+    ReleaseLongIdle();
     // A frame-age grace period is not a GPU-completion guarantee. Idle once
     // after each batch of releases, then destroy the now-safe queue gradually
     // without stalling every subsequent frame.

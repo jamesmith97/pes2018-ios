@@ -28,6 +28,8 @@
 #include "../../android/android.h"
 #endif
 
+namespace pes { std::string CurrentProcedure(); }   // pes_hooks.cpp
+
 #ifdef PES17_HAVE_VULKAN
 
 namespace vk::renderer::detail
@@ -1252,8 +1254,10 @@ void vk::renderer::Draw(const gpu::RegisterFile& r, const DrawCall& call)
     // is not drawn again next frame: skipped while its pipeline compiles, it is
     // lost for good (one player, always the same, played in black). Those are
     // compiled now, waiting for it; full-screen passes still skip a frame
-    // rather than stall the game.
-    if (!built && colourTarget->width < 640)
+    // rather than stall the game, but only in a match: the picture beside a Master
+    // League headline is a full-screen scene drawn for one frame and kept, and the new
+    // manager's suit was missing from it for good.
+    if (!built && (colourTarget->width < 640 || pes::CurrentProcedure().rfind("Match/", 0) != 0))
     {
         Stopwatch watch(g.pipelineNanoseconds);
         built = EnsurePipeline(key, *vertex, *pixel, &newPipeline);

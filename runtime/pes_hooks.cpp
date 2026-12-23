@@ -745,7 +745,8 @@ GUEST_HOOK(82DC0B88)
 // = 0x10 (none), and back to the match. The title's own answer never came to yes
 // on a phone, whatever was pressed: it can be held back by an option (the byte
 // 83A1A310 tests, at +0x36C) and otherwise reads one button of its own pad object.
-// So the answer is given here, from a press on the pad or the app's skip button.
+// So the answer is given here, from the app's skip button. Not from the pad: the
+// highlights shown after a match use A (next) and START (back) themselves.
 // Highlights have a director of their own, which asks 83A1EFA8 and honours the
 // "skip" flag at +0x11.
 namespace
