@@ -1139,6 +1139,29 @@ GUEST_HOOK(83A1EFA8)
     else flag = before;   // not yet (a fade): ask again next frame
 }
 
+// ---- the end of an online match --------------------------------------------------
+// After full time each phone closes the match on its own (Online/Match/ProcEnd) and
+// then hangs up. The one that is a moment later sees the line go before it has
+// finished, and takes the match for a broken one: "disconnected" (82E208B0, GNCX331)
+// though the result is in (2026-12-24 logs, an iPhone and an iPad). 82EF7578 is "has
+// the other phone gone?": during that step the answer waits, for this phone to finish.
+// Past the wait the title goes its own way, as before.
+GUEST_HOOK(82EF7578)
+{
+    static std::atomic<int64_t> s_gone{ 0 };
+    GUEST_ORIG(82EF7578)(ctx, base);
+    if (!ctx.r3.u8 || pes::CurrentProcedure() != "Online/Match/ProcEnd") return;
+    constexpr int64_t kWait = 4000;
+    const int64_t now = NowMs();
+    int64_t since = s_gone.load();
+    if (!since || now - since > 60000)
+    {
+        s_gone.store(since = now);
+        kernel::ProbeLog("the match is over and the other phone hung up first; finishing here");
+    }
+    if (now - since < kWait) ctx.r3.u64 = 0;
+}
+
 // ---- skipping the celebration after a goal ---------------------------------------
 // The match has a manager of its scenes (its step is 82645A68): +0x1C10 the state
 // (2: a scene is being got ready while the scorer runs about, 14 and 15: it plays,
