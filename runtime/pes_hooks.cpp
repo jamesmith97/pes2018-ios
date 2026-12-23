@@ -12,6 +12,7 @@
 #include "guest_memory.h"
 #include "run.h"
 #include <ppc_config.h>
+#include <cmath>
 #include <cstring>
 #include <cstdio>
 #include <filesystem>
@@ -1126,4 +1127,92 @@ GUEST_HOOK(83A1EFA8)
     if (!asked) return;
     if (ctx.r3.u8) { g_skipAsked.store(0); LOGI("replay: highlight skipped by the player"); }
     else flag = before;   // not yet (a fade): ask again next frame
+}
+
+// ---- skipping the celebration after a goal ---------------------------------------
+// The match has a manager of its scenes (its step is 82645A68): +0x1C10 the state
+// (2: a scene is being got ready while the scorer runs about, 14 and 15: it plays,
+// 17: called off), +0x10544 the scene, whose first word is its id (3xxxx: a goal).
+// 82645348 is its one gate for leaving a scene early, asked every frame with "does
+// a player want to skip?" in r4, and takes the scene down in order. The title fills
+// r4 from the pads (826431C8), but after a goal only from the pad of the scorer's
+// side, so the other side's celebration, the computer's too, could not be skipped.
+// The app's skip button answers here. Not online: the two phones have to agree.
+namespace
+{
+    uint32_t Word(uint32_t at) { return uint32_t(*GuestPtr<be32>(at)); }
+
+    // The title does not call off a scene still being got ready within a second of
+    // the goal, or while the scorer is in the middle of an action (kind 0x51) or off
+    // the pitch: same conditions here.
+    bool ScorerCanStop(const PPCContext& now, uint8_t* base, uint32_t manager)
+    {
+        const uint32_t match = Word(0x83DDF890);
+        const uint32_t rules = Word(match + 292), limits = Word(match + 6112);
+        const uint32_t holder = Word(manager + 0x1054C);
+        if (!rules || !limits || !holder) return false;
+        PPCContext ctx = now;
+        sub_83846F80(ctx, base);                       // frames in a second
+        if (Word(rules + 4492) <= ctx.r3.u32) return false;   // just scored
+        ctx.r3.u64 = Word(holder);
+        ctx.r4.u64 = uint64_t(Word(rules + 5480)) << 32 | Word(rules + 5484);
+        sub_82A83BE0(ctx, base);                       // the scorer's number, 0-21
+        const int32_t player = ctx.r3.s32;
+        if (player < 0 || player >= 22) return true;
+        ctx.r3.u64 = match; ctx.r4.s64 = player;
+        sub_82A64490(ctx, base);                       // what they are doing
+        if ((Word(ctx.r3.u32) & 0xFF000000u) == 0x51000000u) return false;
+        ctx.r3.u64 = match; ctx.r4.s64 = player;
+        sub_82A644B8(ctx, base);                       // where they are
+        const auto number = [](uint32_t at) { const uint32_t v = Word(at); float f; std::memcpy(&f, &v, 4); return f; };
+        return std::fabs(number(ctx.r3.u32 + 1360)) < number(limits) &&
+               std::fabs(number(ctx.r3.u32 + 1368)) < number(limits + 4);
+    }
+
+    bool PlayingOnline(const PPCContext& now, uint8_t* base)
+    {
+        const uint32_t session = Word(0x83D29A18);
+        if (!session) return false;
+        PPCContext ctx = now;
+        ctx.r3.u64 = session;
+        PPC_CALL_INDIRECT_FUNC(Word(Word(session) + 64));
+        return ctx.r3.u8 != 0;
+    }
+
+    bool GoalSceneCanEnd(const PPCContext& ctx, uint8_t* base, uint32_t manager)
+    {
+        const uint32_t scene = Word(manager + 0x10544);
+        if (!scene) return false;
+        const uint32_t ids = Word(scene + 4);
+        if (!ids || ids == Word(scene + 8) || Word(ids) >> 16 != 3) return false;
+        // The phases of a match in which the gate honours r4.
+        const uint32_t phase = Word(manager + (*GuestPtr<uint8_t>(manager + 884) + 201u) * 4);
+        if (!((phase >= 4 && phase <= 8) || phase == 44 || phase == 47 || phase == 49 || phase == 52)) return false;
+        const uint32_t state = Word(manager + 0x1C10);
+        if (state != 2 && state != 14 && state != 15) return false;
+        if (PlayingOnline(ctx, base)) return false;
+        return state != 2 || ScorerCanStop(ctx, base, manager);
+    }
+}
+
+GUEST_HOOK(82645348)
+{
+    const uint32_t manager = ctx.r3.u32;
+    bool asked = false;
+    uint32_t state = 0;
+    if (GoalSceneCanEnd(ctx, base, manager))
+    {
+        const int64_t now = NowMs();
+        state = Word(manager + 0x1C10);
+        if (now - g_skippableAt.exchange(now, std::memory_order_relaxed) > 1000)
+            LOGI("goal scene: can be skipped, scene %X, state %u", Word(Word(Word(manager + 0x10544) + 4)), state);
+        asked = SkipAsked();
+        if (asked) ctx.r4.u64 = 1;
+    }
+    GUEST_ORIG(82645348)(ctx, base);
+    if (asked && ctx.r3.u8)
+    {
+        g_skipAsked.store(0);
+        LOGI("goal scene: skipped by the player, state %u -> %u", state, Word(manager + 0x1C10));
+    }
 }

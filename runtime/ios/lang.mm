@@ -258,7 +258,7 @@ NSString* PESTr(NSString* thai)
         @"ประหยัด · 960 × 540": @"Saver · 960 × 540",
         @"อัตราส่วนเต็มจอ": @"Full-screen aspect ratio",
         @"เปิด": @"On",
-        @"ข้ามรีเพลย์ ⏭": @"Skip replay ⏭",
+        @"ข้าม ⏭": @"Skip ⏭",
         @"🎨 ภาพ ›": @"🎨 Picture ›",
         @"‹ เมนูด่วน": @"‹ Quick menu",
         @"ครึ่งเดียว": @"Half",
