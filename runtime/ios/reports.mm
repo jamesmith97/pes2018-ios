@@ -2,6 +2,7 @@
 #import "reports.h"
 #import "lang.h"
 #import "license.h"
+#include "../android/android.h"
 #include <sys/utsname.h>
 
 namespace
@@ -129,7 +130,14 @@ void PESReportsOfferCrash(UIViewController* host, NSString* server)
 void PESReportsSendLog(UIViewController* host, NSString* server)
 {
     if (!g_logs) return;
+    // Before a game has started, this run's log has only the launcher in it: what the
+    // player wants to tell about is the run before.
     NSString* path = [g_logs stringByAppendingPathComponent:@"pes18.log"];
+    if (!android::Started()) {
+        NSString* before = [g_logs stringByAppendingPathComponent:@"pes18.prev.log"];
+        for (NSString* one in @[ before, [g_logs stringByAppendingPathComponent:@"pes18.prev2.log"] ])
+            if ([[NSFileManager.defaultManager attributesOfItemAtPath:one error:nil] fileSize] > 64 * 1024) { path = one; break; }
+    }
     UIAlertController* a = [UIAlertController alertControllerWithTitle:PESTr(@"ส่ง log ให้ผู้พัฒนา")
         message:PESTr(@"เล่าสั้นๆ ว่าเกิดอะไรขึ้น (ไม่ใส่ก็ได้)") preferredStyle:UIAlertControllerStyleAlert];
     [a addTextFieldWithConfigurationHandler:^(UITextField* f) { f.placeholder = PESTr(@"เช่น ค้างตอนเข้าแมตช์"); }];

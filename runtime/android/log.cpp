@@ -18,9 +18,11 @@
 
 #include <cerrno>
 #include <cstdarg>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <filesystem>
 #include <mutex>
 #include <pthread.h>
 #include <string>
@@ -37,26 +39,34 @@ namespace
     std::deque<std::string> g_tail;
     std::string g_status;
 
+    constexpr uintmax_t kLauncherOnly = 64 * 1024;   // bytes; the launcher alone writes a few KB
+
+    // pes18.log -> pes18.prev<number>.log
+    std::string OlderName(const char* path, const std::string& number)
+    {
+        std::string name = path;
+        const size_t dot = name.rfind('.');
+        const size_t slash = name.rfind('/');
+        if (dot != std::string::npos && (slash == std::string::npos || dot > slash)) name.insert(dot, ".prev" + number);
+        else name += ".prev" + number;
+        return name;
+    }
+
     std::FILE* OpenSingleLog(const char* path)
     {
         if (!path || !*path) return nullptr;
-        if (std::FILE* existing = std::fopen(path, "rb"))
+        // One run per file: the last run is kept as <name>.prev.log, and up to four
+        // older ones that reached the game as <name>.prev2.log to .prev5.log. A run
+        // that never left the launcher writes a few lines and is not worth a place.
+        const std::string prev = OlderName(path, "");
+        std::error_code ignored;
+        if (std::filesystem::file_size(prev, ignored) > kLauncherOnly && !ignored)
         {
-            std::fseek(existing, 0, SEEK_END);
-            const long size = std::ftell(existing);
-            std::fclose(existing);
-            if (size > 4 * 1024 * 1024) std::remove(path);
+            for (int n = 4; n >= 2; n--)
+                std::rename(OlderName(path, std::to_string(n)).c_str(), OlderName(path, std::to_string(n + 1)).c_str());
+            std::rename(prev.c_str(), OlderName(path, "2").c_str());
         }
-        // One run per file: the last run is kept as <name>.prev.log and the
-        // log starts empty, so it no longer grows with every launch.
-        {
-            std::string prev = path;
-            const size_t dot = prev.rfind('.');
-            const size_t slash = prev.rfind('/');
-            if (dot != std::string::npos && (slash == std::string::npos || dot > slash)) prev.insert(dot, ".prev");
-            else prev += ".prev";
-            std::rename(path, prev.c_str());
-        }
+        std::rename(path, prev.c_str());
         std::FILE* f = std::fopen(path, "w");
         if (!f) return nullptr;
         std::setvbuf(f, nullptr, _IOLBF, 0);

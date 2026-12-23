@@ -18,6 +18,7 @@
 #include "../guest.h"
 #include "../log.h"
 #include "../env.h"
+#include "../platform.h"
 #include "../diagnostics.h"
 #include "../online/service.h"
 
@@ -821,6 +822,7 @@ namespace
 
     void WatchSockets()
     {
+        platform::SetThreadAffinity(platform::ThreadAffinityRole::PerformanceCore);
         std::vector<std::pair<uint32_t, uint32_t>> watched;   // socket, event
         for (;;)
         {

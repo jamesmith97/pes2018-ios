@@ -18,7 +18,9 @@
 #include "../log.h"
 #include "../signin.h"
 #include "../kernel/kernel.h"
+#include "../platform.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -29,6 +31,7 @@
 #include <mutex>
 #include <random>
 #include <thread>
+#include <vector>
 
 #include <fcntl.h>
 #include <netdb.h>
@@ -148,6 +151,11 @@ namespace
                 freeaddrinfo(found);
             }
             if (fd >= 0) fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK);
+#ifdef SO_NET_SERVICE_TYPE
+            // Ahead of downloads and updates on the phone's own Wi-Fi.
+            const int type = NET_SERVICE_TYPE_RD;            // "responsive data", such as games
+            if (fd >= 0) setsockopt(fd, SOL_SOCKET, SO_NET_SERVICE_TYPE, &type, sizeof type);
+#endif
             std::lock_guard g(socketLock_);
             if (socket_ >= 0) ::close(socket_);
             socket_ = fd;
@@ -171,8 +179,44 @@ namespace
             if (socket_ >= 0) (void)::send(socket_, packet, sizeof packet, 0);
         }
 
+        // How the line does during a match, twice a minute: what a delay the player
+        // feels is made of. Quiet while no datagrams come.
+        void NoteArrival(Clock::time_point now)
+        {
+            if (arrived_ != Clock::time_point{})
+            {
+                const auto gap = std::chrono::duration_cast<milliseconds>(now - arrived_).count();
+                if (gap < 5000)
+                {
+                    longest_ = std::max(longest_, unsigned(gap));
+                    if (gap > 100) late_++;
+                }
+            }
+            arrived_ = now;
+            arrivals_++;
+        }
+        void Report(Clock::time_point now)
+        {
+            if (now - reported_ < milliseconds(30000)) return;
+            if (arrivals_ && !trips_.empty())
+            {
+                std::sort(trips_.begin(), trips_.end());
+                char line[200];
+                std::snprintf(line, sizeof line, "%u datagrams in %u s; longest wait %u ms, %u over 100 ms; server round trip %u-%u ms, middle %u",
+                              arrivals_, unsigned(std::chrono::duration_cast<std::chrono::seconds>(now - reported_).count()),
+                              longest_, late_, trips_.front(), trips_.back(), trips_[trips_.size() / 2]);
+                Log(line);
+            }
+            reported_ = now;
+            arrivals_ = longest_ = late_ = 0;
+            trips_.clear();
+        }
+
         void Run()
         {
+            platform::SetThreadName("relay");
+            platform::SetThreadAffinity(platform::ThreadAffinityRole::PerformanceCore);   // a late datagram is a late move
+            reported_ = Clock::now();
             Clock::time_point heard{}, said{};
             bool reached = false;
             while (!stop_)
@@ -187,6 +231,7 @@ namespace
                     said = {};
                 }
                 if (now - said >= kHelloEvery) { Hello(); said = now; }
+                Report(now);
                 // Only this thread replaces the socket, so it may read it unlocked.
                 pollfd p{ socket_, POLLIN, 0 };
                 if (::poll(&p, 1, 250) <= 0) continue;
@@ -198,11 +243,12 @@ namespace
                     if (packet[4] == kHeard && got == 13)
                     {
                         heard = Clock::now();
+                        const unsigned trip = unsigned((Stamp() - Take(packet + 5, 8)) / 1000);
+                        trips_.push_back(trip);
                         if (!reached)
                         {
                             char line[80];
-                            std::snprintf(line, sizeof line, "the server answers in %u ms",
-                                          unsigned((Stamp() - Take(packet + 5, 8)) / 1000));
+                            std::snprintf(line, sizeof line, "the server answers in %u ms", trip);
                             Log(line);
                         }
                         reached = true;
@@ -211,6 +257,7 @@ namespace
                     else if (packet[4] == kData && size_t(got) >= kDataHead)
                     {
                         heard = Clock::now();
+                        NoteArrival(heard);
                         online::Datagram datagram;
                         datagram.from = Take(packet + 5, 8);
                         datagram.fromPort = uint16_t(Take(packet + 13, 2));
@@ -236,6 +283,11 @@ namespace
         uint8_t secret_[16]{};
         std::atomic<bool> stop_{ false };
         std::thread thread_;
+
+        // Only the thread's own, for Report().
+        Clock::time_point arrived_{}, reported_{};
+        unsigned arrivals_ = 0, longest_ = 0, late_ = 0;      // milliseconds for longest_
+        std::vector<unsigned> trips_;                         // milliseconds
 
         std::mutex socketLock_;
         int socket_ = -1;
