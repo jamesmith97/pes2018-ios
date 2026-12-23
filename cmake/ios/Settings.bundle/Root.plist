@@ -26,6 +26,7 @@
 				<string>Sharp (720p + FSR)</string>
 				<string>Supersampling (900p + FSR)</string>
 				<string>Sharp (1080p + FSR)</string>
+				<string>Sharpest (1350p + FSR, 8 GB of RAM)</string>
 			</array>
 			<key>Type</key>
 			<string>PSMultiValueSpecifier</string>
@@ -36,6 +37,7 @@
 				<string>sharp</string>
 				<string>ss125</string>
 				<string>fsr1080</string>
+				<string>fsr1350</string>
 			</array>
 		</dict>
 		<dict>

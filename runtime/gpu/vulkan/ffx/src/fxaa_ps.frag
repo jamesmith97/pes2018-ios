@@ -20,7 +20,7 @@ layout(location = 0) out vec4 colour;
 
 const float kEdgeThreshold = 0.125;    // minimum local contrast to count as an edge
 const float kEdgeThresholdMin = 0.0312; // below this luma range, a dark area is left alone
-const float kSubpix = 0.75;            // how much sub-pixel aliasing is removed
+const float kSubpix = 0.35;            // how much sub-pixel aliasing is removed (0.75 smeared shirt numbers)
 const int kSteps = 12;
 const float kStepSize[12] = float[](1.0, 1.0, 1.0, 1.0, 1.0, 1.5, 2.0, 2.0, 2.0, 2.0, 4.0, 8.0);
 

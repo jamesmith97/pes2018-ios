@@ -14,7 +14,7 @@ namespace vk::live
     inline std::atomic<int> fsr{ -1 };            // 0 or 1; -1 unset
     inline std::atomic<int> fxaa{ -1 };           // 0 or 1; -1 unset
     inline std::atomic<float> sharpness{ -1.0f }; // RCAS's reduction in stops (0 the sharpest); below 0 unset
-    // The scene scale in sixteenths of 1280x720 (12, 16, 20, 24). Taken once, by the
+    // The scene scale in sixteenths of 1280x720 (12, 16, 20, 24, 30). Taken once, by the
     // renderer after a frame that drew the world (ApplySceneScale); 0 = nothing asked.
     inline std::atomic<int> sceneSixteenths{ 0 };
 }

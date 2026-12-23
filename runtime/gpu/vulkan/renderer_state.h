@@ -287,7 +287,7 @@ namespace vk::renderer::detail
         // PES17_SHADOW_SCALE (1 or 2): the sun's shadow map (a 1040x1024 surface the title
         // resolves to a 1024x1024 depth texture) drawn this much finer each way, for sharper
         // shadow edges. Its copy is read by normalised coordinates, so nothing else changes.
-        // Kept at 2 so it is never mistaken for the scene scale (at most 1.5).
+        // Kept at 2 so it is never mistaken for the scene scale (at most 1.875).
         float shadowScale = 1.0f;
         // PES17_DYNAMIC_SCALE (dynamic_scale.h): the scene scale moved while the match
         // runs, from the passes' GPU time and the phone's thermal status. sceneScale

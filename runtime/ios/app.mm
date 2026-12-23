@@ -476,6 +476,9 @@ namespace
     // has the last word for testing.
     // The app was signed without increased-memory-limit (set below): 720p is the most it gets.
     bool g_memoryLocked = false;
+    // 1350p (an 11-inch iPad screen's own size) has the biggest surfaces: only where iOS lets the
+    // app have about 4.5 GB or more (iPads and iPhones with 8 GB of RAM).
+    bool g_roomFor1350 = false;
 
     void ApplyUserSettings()
     {
@@ -535,6 +538,12 @@ namespace
         const bool lockedMemory = launchAllowedMB < 3500 && launchTotalMB > 0 &&
                                   launchAllowedMB * 100u < launchTotalMB * 68u;
         g_memoryLocked = lockedMemory;
+        g_roomFor1350 = launchAllowedMB >= 4500;
+        if ([resolution isEqualToString:@"fsr1350"] && !g_roomFor1350)
+        {
+            LOGI("ios: 1350p needs 4500 MB, %u MB allowed; 1080p for this run", launchAllowedMB);
+            resolution = @"fsr1080";
+        }
         if (lockedMemory)
         {
             if (![resolution isEqualToString:@"native"] && ![resolution isEqualToString:@"performance"])
@@ -557,7 +566,9 @@ namespace
         }
         // 1080p is the heaviest mode: it needs the lighter texture format and
         // the load-driven scaler, set further down, to stay stable (see below).
-        const bool heavy1080 = [resolution isEqualToString:@"fsr1080"];
+        // 1350p is the same with a larger scene.
+        const bool heavy1350 = [resolution isEqualToString:@"fsr1350"];
+        const bool heavy1080 = heavy1350 || [resolution isEqualToString:@"fsr1080"];
         if ([resolution isEqualToString:@"performance"])
             setenv("PES17_SCENE_SCALE", "0.75", 0);
         else if ([resolution isEqualToString:@"sharp"])
@@ -576,7 +587,8 @@ namespace
         {
             // Draw the scene at a real 1920x1080 (1.5x) and let FSR take it the
             // rest of the way to the screen. Between Sharp and HD for heat.
-            setenv("PES17_SCENE_SCALE", "1.5", 0);
+            // 1350p is 1.875x (2400x1350): about one drawn pixel for each of an iPad's.
+            setenv("PES17_SCENE_SCALE", heavy1350 ? "1.875" : "1.5", 0);
             setenv("PES17_UPSCALER", "fsr", 0);
             // The load scaler used to be forced on here. The owner's rule: a
             // resolution the player picks stays put unless they turn on dynamic
@@ -655,7 +667,7 @@ namespace
         // ASTC (near-lossless) keeps 1080p inside the budget, so force it there
         // whatever the setting, the same way the low-RAM path does.
         if (heavy1080 && !lowMemory && ![d boolForKey:@"astc"])
-            LOGI("ios: 1080p mode; compressed textures on regardless of the setting");
+            LOGI("ios: 1080p or 1350p mode; compressed textures on regardless of the setting");
         if (lowMemory || heavy1080 || [d boolForKey:@"astc"])
         {
             setenv("PES17_BC_ASTC", "1", 0);
@@ -1578,17 +1590,19 @@ static CGFloat PESHudDesignHeight() {
 // The settings that can change while the game draws (gpu/vulkan/live_settings.h). They are
 // the launcher's own keys and values, so both pages always say the same.
 - (NSArray<NSString*>*)resolutionValues {
-    return @[@"performance", @"native", @"sharp", @"ss125", @"fsr1080"];
+    return @[@"performance", @"native", @"sharp", @"ss125", @"fsr1080", @"fsr1350"];
 }
 
 // Why a resolution can't be chosen in this run, with what to do about it; nil when it can.
 - (NSString*)resolutionLock:(NSString*)value {
-    const bool full = [value isEqualToString:@"fsr1080"];
+    const bool screen = [value isEqualToString:@"fsr1350"];
+    const bool full = screen || [value isEqualToString:@"fsr1080"];
     if (!full && ![value isEqualToString:@"ss125"]) return nil;
     if (g_memoryLocked) return PESTr(@"900p+ และ 1080p+ ต้องเพิ่มแรมให้แอพก่อน แล้วเปิดเกมใหม่");
-    // 1080p needs the compressed textures, which are chosen when the game starts.
+    if (screen && !g_roomFor1350) return PESTr(@"1350p+ ใช้ได้กับเครื่องแรม 8 GB ขึ้นไป");
+    // 1080p and 1350p need the compressed textures, which are chosen when the game starts.
     if (full && !std::getenv("PES17_BC_ASTC"))
-        return PESTr(@"1080p+ ใช้ได้เมื่อเปิด \"บีบอัด Texture\" ในตั้งค่า > กราฟิก แล้วเปิดเกมใหม่");
+        return PESTr(@"1080p+ และ 1350p+ ใช้ได้เมื่อเปิด \"บีบอัด Texture\" ในตั้งค่า > กราฟิก แล้วเปิดเกมใหม่");
     return nil;
 }
 
@@ -1646,7 +1660,7 @@ static CGFloat PESHudDesignHeight() {
     label(PESTr(@"ความละเอียด"));
     NSArray<NSString*>* values = [self resolutionValues];
     NSDictionary<NSString*, NSString*>* names = @{ @"performance": @"540p", @"native": @"720p", @"sharp": @"720p+",
-                                                 @"ss125": @"900p+", @"fsr1080": @"1080p+" };
+                                                 @"ss125": @"900p+", @"fsr1080": @"1080p+", @"fsr1350": @"1350p+" };
     NSMutableArray<NSString*>* titles = [NSMutableArray array];
     for (NSString* v in values) [titles addObject:names[v]];
     NSString* resolution = [self liveResolution];
@@ -1735,7 +1749,7 @@ static CGFloat PESHudDesignHeight() {
     if ([self resolutionLock:value]) return;
     [self keepPicture:value forKey:@"resolution"];
     const int sixteenths = [value isEqualToString:@"performance"] ? 12 : [value isEqualToString:@"ss125"] ? 20
-                         : [value isEqualToString:@"fsr1080"] ? 24 : 16;
+                         : [value isEqualToString:@"fsr1080"] ? 24 : [value isEqualToString:@"fsr1350"] ? 30 : 16;
     const bool fsr = ![value isEqualToString:@"performance"] && ![value isEqualToString:@"native"];
     vk::live::fsr = fsr ? 1 : 0;
     vk::live::sceneSixteenths = sixteenths;
@@ -3208,7 +3222,7 @@ static NSString* PESOnlineAccount()
     BOOL hasSaves = [[fm contentsOfDirectoryAtPath:[docs stringByAppendingPathComponent:@"saves"] error:nil] count] > 0;
     NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
     NSString* res = [d stringForKey:@"resolution"] ?: @"native";
-    NSString* resName = [res isEqualToString:@"sharp"] ? @"Sharp 720p+FSR" : [res isEqualToString:@"ss125"] ? @"SS 900p+FSR" : [res isEqualToString:@"fsr1080"] ? @"Sharp 1080p+FSR" : [res isEqualToString:@"performance"] ? PESTr(@"ประหยัด 540p") : @"Native 720p";
+    NSString* resName = [res isEqualToString:@"sharp"] ? @"Sharp 720p+FSR" : [res isEqualToString:@"ss125"] ? @"SS 900p+FSR" : [res isEqualToString:@"fsr1080"] ? @"Sharp 1080p+FSR" : [res isEqualToString:@"fsr1350"] ? @"Ultra 1350p+FSR" : [res isEqualToString:@"performance"] ? PESTr(@"ประหยัด 540p") : @"Native 720p";
     NSString* rate = [d stringForKey:@"framerate"] ?: @"60";
     const BOOL pad = GCController.controllers.count > 0;
     const BOOL hasKey = PESHasValidKey(nil, nil);
@@ -4878,7 +4892,8 @@ static NSString* PESSizeText(unsigned long long n)
                 @{@"title":@"Native · 1280 × 720", @"value":@"native"},
                 @{@"title":@"Sharp · 720p + FSR", @"value":@"sharp"},
                 @{@"title":@"Supersampling 1.25× · 900p + FSR", @"value":@"ss125"},
-                @{@"title":@"Sharp · 1080p + FSR", @"value":@"fsr1080"}]},
+                @{@"title":@"Sharp · 1080p + FSR", @"value":@"fsr1080"},
+                @{@"title":PESTr(@"คมสุด · 1350p + FSR (แรม 8 GB ขึ้นไป)"), @"value":@"fsr1350"}]},
             @{@"key":@"widescreen", @"title":PESTr(@"อัตราส่วนเต็มจอ"), @"options":@[
                 @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]},
             @{@"key":@"app_language", @"title":PESTr(@"ภาษา / Language"), @"options":@[
@@ -5141,7 +5156,8 @@ static NSString* PESSizeText(unsigned long long n)
                 @{@"title":@"Native · 1280 × 720", @"value":@"native"},
                 @{@"title":@"Sharp · 720p + FSR", @"value":@"sharp"},
                 @{@"title":@"Supersampling 1.25× · 900p + FSR", @"value":@"ss125"},
-                @{@"title":@"Sharp · 1080p + FSR", @"value":@"fsr1080"}]},
+                @{@"title":@"Sharp · 1080p + FSR", @"value":@"fsr1080"},
+                @{@"title":PESTr(@"คมสุด · 1350p + FSR (แรม 8 GB ขึ้นไป)"), @"value":@"fsr1350"}]},
             @{@"key":@"widescreen", @"title":PESTr(@"อัตราส่วนเต็มจอ"), @"options":@[
                 @{@"title":PESTr(@"เปิด"), @"value":@YES}, @{@"title":PESTr(@"ปิด"), @"value":@NO}]},
             @{@"key":@"app_language", @"title":PESTr(@"ภาษา / Language"), @"options":@[

@@ -251,11 +251,11 @@ bool vk::renderer::Initialise()
                 std::fclose(f);
             }
 #endif
-            // 0.5 to 1.5: below 1 draws the scene smaller (lighter), above 1
+            // 0.5 to 1.875: below 1 draws the scene smaller (lighter), above 1
             // draws it larger (1.5 = a real 1920x1080, upscaled by FSR to the
-            // screen). 1.5 is the most the full-frame surfaces hold (1280x1.5
-            // = 1920 <= the 2048 target cap).
-            asked = std::clamp(asked, 0.5, 1.5);
+            // screen; 1.875 = 2400x1350, an 11-inch iPad's own size). The title's
+            // own surfaces are at most 2048 wide; the images may be larger.
+            asked = std::clamp(asked, 0.5, 1.875);
             g.sceneScale = float(std::round(asked * 16.0) / 16.0);
             g.shadowScale = env::Number("PES17_SHADOW_SCALE", 1) >= 2 ? 2.0f : 1.0f;
             if (g.shadowScale > 1.0f) LOGI("renderer: the shadow map is drawn at %gx", g.shadowScale);

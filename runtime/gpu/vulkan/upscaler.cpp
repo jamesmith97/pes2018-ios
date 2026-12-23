@@ -77,6 +77,9 @@ namespace
     {
         Image easu, rcas;                                // EASU's output (sampled by RCAS), RCAS's output
         VkDescriptorSet sourceSet = VK_NULL_HANDLE, easuSet = VK_NULL_HANDLE;
+        Image smooth;                                    // FXAA's output for EASU, the frame's own size
+        VkDescriptorSet smoothSet = VK_NULL_HANDLE;
+        uint32_t smoothWidth = 0, smoothHeight = 0;
     };
 
     struct State
@@ -89,9 +92,10 @@ namespace
         VkRenderPass easuPass = VK_NULL_HANDLE, rcasPass = VK_NULL_HANDLE;
         VkShaderModule vs = VK_NULL_HANDLE, easuPs = VK_NULL_HANDLE, rcasPs = VK_NULL_HANDLE;
         VkPipeline easuPipeline = VK_NULL_HANDLE, rcasPipeline = VK_NULL_HANDLE;
-        // PES17_FXAA: edge smoothing on the finished frame. With FSR it takes EASU's place (it
-        // draws at the window's size, reading the frame through the linear sampler) and RCAS
-        // sharpens after it; alone it draws straight into the image the presenter copies.
+        // PES17_FXAA: edge smoothing on the finished frame. With FSR it runs first, at the frame's
+        // own size, and EASU then enlarges what it drew (it used to take EASU's place, which left
+        // the enlarging to the linear sampler and blurred players and shirt numbers); alone it
+        // draws straight into the image the presenter copies.
         // Both are asked for frame by frame (Wanted, Record); fxaaReady says its pipeline was made.
         bool fxaaReady = false;
         VkShaderModule fxaaPs = VK_NULL_HANDLE;
@@ -256,7 +260,7 @@ namespace
         setLayout.pBindings = bindings;
         if (!Check(vkCreateDescriptorSetLayout(device, &setLayout, nullptr, &g.setLayout), "the descriptor set layout")) return false;
 
-        constexpr uint32_t kSets = kSlots * 2;
+        constexpr uint32_t kSets = kSlots * 3;
         VkDescriptorPoolSize sizes[2] = { { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kSets }, { VK_DESCRIPTOR_TYPE_SAMPLER, kSets } };
         VkDescriptorPoolCreateInfo pool{ VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
         pool.maxSets = kSets;
@@ -271,7 +275,12 @@ namespace
         allocate.descriptorSetCount = kSets;
         allocate.pSetLayouts = layouts;
         if (!Check(vkAllocateDescriptorSets(device, &allocate, sets), "the descriptor sets")) return false;
-        for (uint32_t i = 0; i < kSlots; i++) { g.slots[i].sourceSet = sets[i * 2]; g.slots[i].easuSet = sets[i * 2 + 1]; }
+        for (uint32_t i = 0; i < kSlots; i++)
+        {
+            g.slots[i].sourceSet = sets[i * 3];
+            g.slots[i].easuSet = sets[i * 3 + 1];
+            g.slots[i].smoothSet = sets[i * 3 + 2];
+        }
 
         g.vs = Module(device, shaders::guest_output_triangle_strip_rect_vs, sizeof(shaders::guest_output_triangle_strip_rect_vs));
         g.easuPs = Module(device, shaders::guest_output_ffx_fsr_easu_ps, sizeof(shaders::guest_output_ffx_fsr_easu_ps));
@@ -358,6 +367,37 @@ namespace
         return Check(vkCreateFramebuffer(device, &framebuffer, nullptr, &out.framebuffer), "a framebuffer");
     }
 
+    void PointAt(VkDevice device, VkDescriptorSet set, VkImageView view)
+    {
+        VkDescriptorImageInfo image{ VK_NULL_HANDLE, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+        VkWriteDescriptorSet write{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
+        write.dstSet = set;
+        write.dstBinding = 0;
+        write.descriptorCount = 1;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+        write.pImageInfo = &image;
+        vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+    }
+
+    // FXAA's image ahead of EASU, made again when the scene's scale changes. The slot's last frame
+    // is over by the time it records again (the presenter waits its fence), so nothing uses the old
+    // one. False leaves the frame without FXAA.
+    bool ResizeSmooth(VkDevice device, VkPhysicalDevice physical, Slot& slot, uint32_t width, uint32_t height)
+    {
+        if (slot.smoothWidth == width && slot.smoothHeight == height) return slot.smooth.framebuffer != VK_NULL_HANDLE;
+        DestroyImage(device, slot.smooth);
+        slot.smoothWidth = width;
+        slot.smoothHeight = height;
+        if (!MakeImage(device, physical, slot.smooth, g.easuPass, width, height, VK_IMAGE_USAGE_SAMPLED_BIT))
+        {
+            DestroyImage(device, slot.smooth);
+            return false;
+        }
+        PointAt(device, slot.smoothSet, slot.smooth.view);
+        LOGI("upscaler: FXAA at %ux%u, ahead of FSR", width, height);
+        return true;
+    }
+
     // The slots' images, made again when the window's picture changes size. In-flight frames may still
     // use the old ones, so the device is let go idle first; this happens on a rotation, not per frame.
     bool Resize(VkDevice device, VkPhysicalDevice physical, uint32_t width, uint32_t height)
@@ -371,14 +411,7 @@ namespace
             if (!MakeImage(device, physical, slot.easu, g.easuPass, width, height, VK_IMAGE_USAGE_SAMPLED_BIT) ||
                 !MakeImage(device, physical, slot.rcas, g.rcasPass, width, height, VK_IMAGE_USAGE_TRANSFER_SRC_BIT))
                 return false;
-            VkDescriptorImageInfo image{ VK_NULL_HANDLE, slot.easu.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-            VkWriteDescriptorSet write{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
-            write.dstSet = slot.easuSet;
-            write.dstBinding = 0;
-            write.descriptorCount = 1;
-            write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-            write.pImageInfo = &image;
-            vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+            PointAt(device, slot.easuSet, slot.easu.view);
         }
         g.width = width;
         g.height = height;
@@ -386,16 +419,17 @@ namespace
         return true;
     }
 
-    void Draw(VkCommandBuffer commands, VkRenderPass pass, VkFramebuffer framebuffer, VkPipeline pipeline,
+    void Draw(VkCommandBuffer commands, VkRenderPass pass, VkFramebuffer framebuffer,
+              uint32_t width, uint32_t height, VkPipeline pipeline,
               VkPipelineLayout layout, VkDescriptorSet set, const void* constants, uint32_t bytes)
     {
         VkRenderPassBeginInfo begin{ VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO };
         begin.renderPass = pass;
         begin.framebuffer = framebuffer;
-        begin.renderArea = { { 0, 0 }, { g.width, g.height } };
+        begin.renderArea = { { 0, 0 }, { width, height } };
         vkCmdBeginRenderPass(commands, &begin, VK_SUBPASS_CONTENTS_INLINE);
-        const VkViewport viewport{ 0.0f, 0.0f, float(g.width), float(g.height), 0.0f, 1.0f };
-        const VkRect2D scissor{ { 0, 0 }, { g.width, g.height } };
+        const VkViewport viewport{ 0.0f, 0.0f, float(width), float(height), 0.0f, 1.0f };
+        const VkRect2D scissor{ { 0, 0 }, { width, height } };
         vkCmdSetViewport(commands, 0, 1, &viewport);
         vkCmdSetScissor(commands, 0, 1, &scissor);
         vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
@@ -446,14 +480,7 @@ VkImage vk::upscale::Record(VkDevice device, VkPhysicalDevice physical, VkComman
     VkImageView& view = g.sourceViews[source];
     if (!view) view = View(device, source);
     if (!view) return VK_NULL_HANDLE;
-    VkDescriptorImageInfo image{ VK_NULL_HANDLE, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-    VkWriteDescriptorSet write{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
-    write.dstSet = s.sourceSet;
-    write.dstBinding = 0;
-    write.descriptorCount = 1;
-    write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-    write.pImageInfo = &image;
-    vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+    PointAt(device, s.sourceSet, view);
 
     // The renderer's frame is read by a shader, then handed back in the layout its owner expects.
     vk::util::Barrier(commands, source, VK_IMAGE_ASPECT_COLOR_BIT,
@@ -464,17 +491,28 @@ VkImage vk::upscale::Record(VkDevice device, VkPhysicalDevice physical, VkComman
     const Fxaa fxaa{ { 1.0f / float(sourceWidth), 1.0f / float(sourceHeight) },
                      { 1.0f / float(width), 1.0f / float(height) } };
     if (fxaaOn && !now.fsr)
-        Draw(commands, g.rcasPass, s.rcas.framebuffer, g.fxaaPipeline, g.fxaaLayout, s.sourceSet, &fxaa, sizeof(fxaa));
+        Draw(commands, g.rcasPass, s.rcas.framebuffer, width, height, g.fxaaPipeline, g.fxaaLayout, s.sourceSet, &fxaa, sizeof(fxaa));
     else
     {
+        // A frame that already covers the picture (1350p on an iPad) has nothing to enlarge, and
+        // EASU is poor at shrinking: FXAA takes it to size by itself.
+        const bool covers = sourceWidth >= width && sourceHeight >= height;
+        VkDescriptorSet enlarge = s.sourceSet;
+        if (fxaaOn && !covers && ResizeSmooth(device, physical, s, sourceWidth, sourceHeight))
+        {
+            const Fxaa same{ { fxaa.rcpSource[0], fxaa.rcpSource[1] }, { fxaa.rcpSource[0], fxaa.rcpSource[1] } };
+            Draw(commands, g.easuPass, s.smooth.framebuffer, sourceWidth, sourceHeight, g.fxaaPipeline, g.fxaaLayout,
+                 s.sourceSet, &same, sizeof(same));
+            enlarge = s.smoothSet;
+        }
         const Easu easu{ { float(sourceWidth) / float(width), float(sourceHeight) / float(height) },
                          { 1.0f / float(sourceWidth), 1.0f / float(sourceHeight) } };
-        if (fxaaOn)
-            Draw(commands, g.easuPass, s.easu.framebuffer, g.fxaaPipeline, g.fxaaLayout, s.sourceSet, &fxaa, sizeof(fxaa));
+        if (fxaaOn && covers)
+            Draw(commands, g.easuPass, s.easu.framebuffer, width, height, g.fxaaPipeline, g.fxaaLayout, s.sourceSet, &fxaa, sizeof(fxaa));
         else
-            Draw(commands, g.easuPass, s.easu.framebuffer, g.easuPipeline, g.easuLayout, s.sourceSet, &easu, sizeof(easu));
+            Draw(commands, g.easuPass, s.easu.framebuffer, width, height, g.easuPipeline, g.easuLayout, enlarge, &easu, sizeof(easu));
         const Rcas rcas{ { 0, 0 }, std::exp2f(-now.stops) };   // FsrRcasCon's const0.x
-        Draw(commands, g.rcasPass, s.rcas.framebuffer, g.rcasPipeline, g.rcasLayout, s.easuSet, &rcas, sizeof(rcas));
+        Draw(commands, g.rcasPass, s.rcas.framebuffer, width, height, g.rcasPipeline, g.rcasLayout, s.easuSet, &rcas, sizeof(rcas));
     }
 
     vk::util::Barrier(commands, source, VK_IMAGE_ASPECT_COLOR_BIT,
@@ -486,7 +524,7 @@ VkImage vk::upscale::Record(VkDevice device, VkPhysicalDevice physical, VkComman
 
 void vk::upscale::Destroy(VkDevice device)
 {
-    for (auto& slot : g.slots) { DestroyImage(device, slot.easu); DestroyImage(device, slot.rcas); }
+    for (auto& slot : g.slots) { DestroyImage(device, slot.easu); DestroyImage(device, slot.rcas); DestroyImage(device, slot.smooth); }
     for (auto& [image, view] : g.sourceViews) if (view) vkDestroyImageView(device, view, nullptr);
     g.sourceViews.clear();
     if (g.easuPipeline) vkDestroyPipeline(device, g.easuPipeline, nullptr);
