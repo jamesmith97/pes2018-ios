@@ -855,7 +855,7 @@ bool Recompiler::Recompile(
         break;
 
     case PPC_INST_EIEIO:
-        // no op
+        println("\t__atomic_thread_fence(__ATOMIC_ACQ_REL);");
         break;
 
     case PPC_INST_EXTSB:
@@ -1222,7 +1222,10 @@ bool Recompiler::Recompile(
         break;
 
     case PPC_INST_LWSYNC:
-        // no op
+        // The title releases locks and hands objects between threads with these.
+        // x86 keeps stores in order by itself; ARM does not, and the other
+        // thread then sees the lock free before what it guarded was written.
+        println("\t__atomic_thread_fence(__ATOMIC_ACQ_REL);");
         break;
 
     case PPC_INST_LWZ:
@@ -1742,7 +1745,7 @@ bool Recompiler::Recompile(
         break;
 
     case PPC_INST_SYNC:
-        // no op
+        println("\t__atomic_thread_fence(__ATOMIC_SEQ_CST);");
         break;
 
     case PPC_INST_TDLGEI:
