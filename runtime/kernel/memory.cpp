@@ -77,6 +77,7 @@ namespace
     constexpr uint32_t X_MEM_COMMIT  = 0x00001000;
     constexpr uint32_t X_MEM_RESERVE = 0x00002000;
     constexpr uint32_t X_MEM_RELEASE = 0x00008000;
+    constexpr uint32_t X_MEM_LARGE_PAGES = 0x20000000;
 }
 
 kernel::BankBlock kernel::BlockOver(uint32_t guestAddress)
@@ -108,7 +109,13 @@ PPC_FUNC(__imp__NtAllocateVirtualMemory)
 
     uint32_t requested = *sizePtr;
     uint32_t wanted    = *basePtr;
-    uint32_t size = (requested + 0xFFF) & ~0xFFFu;
+    // The title's heap (sub_82438278, sub_82438620) asks for large pages, 64 KB each, and
+    // reckons with them: it cuts what it commits and decommits at 64 KB addresses, and takes the
+    // rounded size from here. With 4 KB pages its committed end fell between two of those, the
+    // last block before it lost its "last" mark, and the heap walked on into memory it had never
+    // committed. That is the crash of eight reports, on links of FFFFFFFF at the start of a page.
+    const uint32_t page = (type & X_MEM_LARGE_PAGES) ? 0x10000u : 0x1000u;
+    uint32_t size = (requested + page - 1) & ~(page - 1);
     if (!size) { ctx.r3.u64 = X_STATUS_INVALID_PARAMETER; return; }
 
     if (size >= (1u << 20))
@@ -146,7 +153,7 @@ PPC_FUNC(__imp__NtAllocateVirtualMemory)
                  wanted, size, type, uint32_t(ctx.lr));
     }
 
-    uint32_t addr = kernel::AllocateGuest(size, 0x1000);
+    uint32_t addr = kernel::AllocateGuest(size, page);
     if (!addr) { LOGW("NtAllocateVirtualMemory: out of guest heap (%u bytes)", size); ctx.r3.u64 = X_STATUS_NO_MEMORY; return; }
 
     *basePtr = addr;
