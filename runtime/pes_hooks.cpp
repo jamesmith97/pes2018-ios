@@ -7,6 +7,7 @@
 #include "kernel/kernel.h"
 #include "kernel/gate_server.h"
 #include "cpk_watch.h"
+#include "pc_model.h"
 #include "guest_memory.h"
 #include "run.h"
 #include <ppc_config.h>
@@ -40,6 +41,28 @@ GUEST_HOOK(82417C38)
         // enough that the frame is not delayed by it (the fence moves in ms).
         std::this_thread::sleep_for(std::chrono::microseconds(100));
     }
+}
+
+// zlib's inflate (r3 -> z_stream { next_in, avail_in, total_in, next_out, avail_out,
+// total_out }), as the title's file loader calls it, in one go for the whole file. The
+// 26/27 pack has some seventy player models saved for the PC; the title read their
+// little-endian tables as its own, wrote vertices far past their block, and crashed a
+// little later in whatever had been there (player reports 25, 26, 34 and 36). They are
+// turned into the title's byte order here, before anything reads them.
+GUEST_HOOK(8257A3B8)
+{
+    const uint32_t stream = ctx.r3.u32;
+    GUEST_ORIG(8257A3B8)(ctx, base);
+    if (ctx.r3.s32 != 1) return;   // Z_STREAM_END
+    const uint32_t size = *GuestPtr<be32>(stream + 20);
+    const uint32_t data = *GuestPtr<be32>(stream + 12) - size;
+    if (size < 0x50 || std::memcmp(GuestPtr<uint8_t>(data), "MODEL", 6) != 0) return;
+    const PcModel result = ConvertPcModel(GuestPtr<uint8_t>(data), size);
+    if (result == PcModel::NotOne) return;
+    static std::atomic<int> told{ 0 };
+    if (told++ < 100)
+        LOGI("model: a PC model of %u bytes %s", size,
+             result == PcModel::Converted ? "converted" : "is damaged and was left as it is");
 }
 
 // Intro/ProcInstall, the step after the first-run language screens, is a four-state
@@ -258,7 +281,7 @@ GUEST_HOOK(825B9178)
 // FFFFFFFF: something wrote over memory after it was freed. A free list is a ring of
 // { next, previous } through the free blocks, 128 of them at heap+180: list n for blocks
 // of n*16 bytes, list 0 for bigger ones. Before the title walks a list, check the blocks
-// it will visit; a list with a broken one is emptied (its blocks are lost, a few KB) and
+// it will visit; a list with a broken one is mended without it (that block is lost) and
 // the damage logged, so the match goes on and the log names the owner.
 namespace
 {
@@ -289,8 +312,10 @@ namespace
         return 0;
     }
 
-    bool HeapListsGood(uint32_t heap, uint32_t units, uint32_t& list, uint32_t& block)
+    // `taken` is the block the title will take, or 0 when it has to commit more memory.
+    bool HeapListsGood(uint32_t heap, uint32_t units, uint32_t& list, uint32_t& block, uint32_t& taken)
     {
+        taken = 0;
         if (units < 0x80)
             for (uint32_t n = units; n < 0x80; n++)
             {
@@ -298,32 +323,118 @@ namespace
                 if (GuestPtr<be32>(head)[1] == head) continue;   // empty
                 block = BrokenBlock(heap, n, units);
                 list = n;
+                if (!block) taken = GuestPtr<be32>(head)[1];
                 return block == 0;
             }
         list = 0;
         block = BrokenBlock(heap, 0, units);
-        return block == 0;
+        if (block) return false;
+        const uint32_t head = heap + kHeapLists;
+        uint32_t node = GuestPtr<be32>(head)[0];
+        for (uint32_t steps = 0; node != head && steps < 4096; steps++)
+        {
+            if (!(node >= 0x20000000u && node < 0xC0000000u)) break;   // changed under an unlocked look
+            if (*GuestPtr<be16>(node - 8) >= units) { taken = node; break; }
+            node = GuestPtr<be32>(node)[0];
+        }
+        return true;
     }
+
+    // A block's header, 8 bytes in front of its memory: its size and the one before's (both
+    // in 16 bytes), then the segment and the flags.
+    constexpr uint8_t kBlockBusy = 1, kBlockLast = 0x10;
+
+    // Free with broken links: what the title crashes on when it merges the block into a neighbour.
+    bool BrokenFree(uint32_t header)
+    {
+        if (header < 0x20000000u || header >= 0xC0000000u) return false;
+        return !(*GuestPtr<uint8_t>(header + 5) & kBlockBusy) && !GoodLinks(header + 8);
+    }
+
+    // The block after `header`, when that one is free and broken, or 0. The title merges it
+    // with what is left of a block it splits (loc_824394E0).
+    uint32_t BrokenAfter(uint32_t header, uint32_t units)
+    {
+        if (!units || (*GuestPtr<uint8_t>(header + 5) & kBlockLast)) return 0;
+        const uint32_t next = header + units * 16;
+        return BrokenFree(next) ? next : 0;
+    }
+
+    // Joins what still hangs together of list `n` from the front to what does from the back,
+    // leaving out the broken blocks between (heap lock held).
+    void MendList(uint32_t heap, uint32_t n)
+    {
+        const uint32_t head = heap + kHeapLists + n * 8;
+        const auto walk = [&](int way) {   // 0 follows next, 1 previous
+            uint32_t node = head;
+            for (uint32_t steps = 0; steps < 1000000; steps++)
+            {
+                const uint32_t to = GuestPtr<be32>(node)[way];
+                if (to == head) return node == head ? head : node;
+                if (to < 0x20000000u || to >= 0xC0000000u || (to & 3) || GuestPtr<be32>(to)[1 - way] != node) return node;
+                node = to;
+            }
+            return head;
+        };
+        const uint32_t front = walk(0);
+        if (GuestPtr<be32>(front)[0] == head && GuestPtr<be32>(head)[1] == front) return;   // whole
+        const uint32_t back = walk(1);
+        GuestPtr<be32>(front)[0] = back;
+        GuestPtr<be32>(back)[1] = front;
+        if (n && GuestPtr<be32>(head)[0] == head)
+        {
+            auto* const bits = GuestPtr<be32>(heap + kHeapListBits + (n >> 5) * 4);
+            *bits = *bits & ~(1u << (n & 31));
+        }
+    }
+
+    // Takes a broken free block out of use (heap lock held): marked busy, nothing merges it
+    // again, and no list leads to it.
+    void SetAside(uint32_t heap, uint32_t header, const char* when)
+    {
+        static std::atomic<int> told{ 0 };
+        if (told++ < 20)
+        {
+            LOGW("heap-check: heap %08X: free block %08X has broken links; set aside (%s)", heap, header, when);
+            DumpGuestBytes("the block", header - 32, 128);
+            LOGW("heap-check: owners %s", kernel::OwnersOf(header).c_str());
+        }
+        for (uint32_t n = 0; n < 0x80; n++) MendList(heap, n);
+        *GuestPtr<uint8_t>(header + 5) |= kBlockBusy;
+    }
+}
+
+// RtlpCoalesceFreeBlocks (r3 the heap, r4 the block, r5 its size), lock held: the title
+// unlinks the free blocks on both sides without checking them, where two phones crashed.
+GUEST_HOOK(82437710)
+{
+    const uint32_t heap = ctx.r3.u32, block = ctx.r4.u32, units = *GuestPtr<be32>(ctx.r5.u32);
+    const uint32_t before = block - *GuestPtr<be16>(block + 2) * 16u;
+    if (before != block && BrokenFree(before)) SetAside(heap, before, "before a freed block");
+    if (const uint32_t after = BrokenAfter(block, units)) SetAside(heap, after, "after a freed block");
+    GUEST_ORIG(82437710)(ctx, base);
 }
 
 GUEST_HOOK(82438F58)
 {
     const uint32_t heap = ctx.r3.u32, size = ctx.r5.u32;
     const uint32_t units = ((size ? size : 1u) + 0x1Fu) >> 4;
-    uint32_t list = 0, block = 0;
+    uint32_t list = 0, block = 0, taken = 0;
+    const auto lookGood = [&] { return HeapListsGood(heap, units, list, block, taken); };
+    const auto brokenAfterTaken = [&] { return taken ? BrokenAfter(taken - 8, *GuestPtr<be16>(taken - 8)) : 0u; };
     // Unlocked first: another thread mid-change only costs the second, locked look.
-    if (size < 0x7F000 && heap >= 0x20000000u && heap < 0xA0000000u && !HeapListsGood(heap, units, list, block))
+    if (size < 0x7F000 && heap >= 0x20000000u && heap < 0xA0000000u && (!lookGood() || brokenAfterTaken()))
     {
         PPCContext saved = ctx;
         const bool serialised = !(*GuestPtr<be32>(heap + kHeapFlags) & 1);
         const uint32_t lock = *GuestPtr<be32>(heap + kHeapLock);
         if (serialised) { ctx.r3.u64 = lock; __imp__RtlEnterCriticalSection(ctx, base); }
-        for (int tries = 0; tries < 8 && !HeapListsGood(heap, units, list, block); tries++)
+        for (int tries = 0; tries < 8 && !lookGood(); tries++)
         {
             static std::atomic<int> told{ 0 };
             if (told++ < 20)
             {
-                LOGW("heap-check: heap %08X list %u: free block %08X has broken links; list emptied (asked %u bytes)",
+                LOGW("heap-check: heap %08X list %u: free block %08X has broken links; left out of it (asked %u bytes)",
                      heap, list, block, size);
                 if (block >= 0x20000040u && block < 0xBFFFFF00u)
                 {
@@ -331,14 +442,14 @@ GUEST_HOOK(82438F58)
                     LOGW("heap-check: owners %s", kernel::OwnersOf(block).c_str());
                 }
             }
-            const uint32_t head = heap + kHeapLists + list * 8;
-            GuestPtr<be32>(head)[0] = head;
-            GuestPtr<be32>(head)[1] = head;
-            if (list)
-            {
-                auto* const bits = GuestPtr<be32>(heap + kHeapListBits + (list >> 5) * 4);
-                *bits = *bits & ~(1u << (list & 31));
-            }
+            MendList(heap, list);
+        }
+        // Setting one aside can change the list, and then the title takes another block.
+        for (int tries = 0; tries < 8 && lookGood(); tries++)
+        {
+            const uint32_t after = brokenAfterTaken();
+            if (!after) break;
+            SetAside(heap, after, "after the block to allocate");
         }
         if (serialised) { ctx.r3.u64 = lock; __imp__RtlLeaveCriticalSection(ctx, base); }
         ctx = saved;

@@ -6690,6 +6690,7 @@ static NSString* PESSizeText(unsigned long long n)
         NSUserDefaults* const settings = NSUserDefaults.standardUserDefaults;
         NSString* const coachArchive = [NSString stringWithUTF8String:(g_modsFolder + "/dt81_coach_x36.cpk").c_str()];
         bool addingCoaches = false;
+        std::string coachFolder;
         if ([settings integerForKey:@"bundled_coach_pictures"] < kCoachPictures) {
             NSString* bundled = [NSBundle.mainBundle pathForResource:@"coach-pictures" ofType:@"zip"];
             const bool switchedOff =
@@ -6697,15 +6698,23 @@ static NSString* PESSizeText(unsigned long long n)
                 [ifm fileExistsAtPath:[NSString stringWithUTF8String:(g_modsFolder + "/.disabled/Coach Pictures").c_str()]];
             if (switchedOff) [settings setInteger:kCoachPictures forKey:@"bundled_coach_pictures"];
             else if (bundled) {
-                NSString* dest = [NSString stringWithUTF8String:(inbox + "/coach-pictures.zip").c_str()];
+                // By way of a folder of the app's own: on one player's phone the copy into
+                // Inbox failed at every start, and iOS lets no app write to Documents/Inbox.
+                coachFolder = std::string([NSTemporaryDirectory() stringByAppendingPathComponent:@"coach-pictures"].UTF8String);
+                NSString* dest = [NSString stringWithUTF8String:(coachFolder + "/coach-pictures.zip").c_str()];
                 NSError* copyError = nil;
-                [ifm removeItemAtPath:dest error:nil];
+                [ifm removeItemAtPath:dest.stringByDeletingLastPathComponent error:nil];
+                MakeFolder(coachFolder);
                 addingCoaches = [ifm copyItemAtPath:bundled toPath:dest error:&copyError];
-                if (!addingCoaches) LOGW("ios: could not add the coach pictures: %s", copyError.localizedDescription.UTF8String);
+                if (!addingCoaches) LOGW("ios: could not add the coach pictures (in the app: %d, folder: %d): %s",
+                                         int([ifm fileExistsAtPath:bundled]),
+                                         int([ifm fileExistsAtPath:dest.stringByDeletingLastPathComponent]),
+                                         copyError.localizedDescription.UTF8String);
             }
         }
-        for (const std::string& from : { inbox, g_modsFolder + "/Inbox", paths.external + "/patches" })
+        for (const std::string& from : { inbox, g_modsFolder + "/Inbox", paths.external + "/patches", coachFolder })
         {
+            if (from.empty()) continue;
             if (![ifm fileExistsAtPath:[NSString stringWithUTF8String:from.c_str()]]) continue;
             install::PatchFolders folders{ from, g_modsFolder, saves };
             std::string one;
@@ -6714,6 +6723,7 @@ static NSString* PESSizeText(unsigned long long n)
         }
         if (addingCoaches && [ifm fileExistsAtPath:coachArchive]) {
             [settings setInteger:kCoachPictures forKey:@"bundled_coach_pictures"];
+            [ifm removeItemAtPath:[NSString stringWithUTF8String:coachFolder.c_str()] error:nil];
             LOGI("ios: coach pictures version %d added to Mods", int(kCoachPictures));
         }
         // The stale Mods/Inbox (README, imported.txt, done/) would otherwise list
