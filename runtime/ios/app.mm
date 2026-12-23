@@ -3696,6 +3696,90 @@ static NSString* const kStoreBase = @"https://raw.githubusercontent.com/jamesmit
     return _storePatches ?: @[];
 }
 
+// What is in Mods and what the player did to it, kept from one start to the next: a
+// patch that is gone without having been deleted in the mod manager is named in the log
+// and on the launcher, instead of the game just coming up without it.
+static NSString* const kModsSeen = @"mods_seen";
+static NSString* const kModsHistory = @"mods_history";
+static std::mutex g_modsSeenLock;
+static std::vector<std::string> g_modsGone;   // found at this start, for the launcher
+
+static void PESModNote(NSString* what)   // g_modsSeenLock held
+{
+    NSUserDefaults* const settings = NSUserDefaults.standardUserDefaults;
+    NSDateFormatter* when = [NSDateFormatter new];
+    when.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    when.dateFormat = @"yyyy-MM-dd HH:mm";
+    NSMutableArray* history = [[settings stringArrayForKey:kModsHistory] ?: @[] mutableCopy];
+    [history addObject:[NSString stringWithFormat:@"%@ %@", [when stringFromDate:NSDate.date], what]];
+    while (history.count > 20) [history removeObjectAtIndex:0];
+    [settings setObject:history forKey:kModsHistory];
+}
+
+// The player did this in the mod manager. A deleted mod is not missed at the next start.
+static void PESModChanged(NSString* name, const char* what)
+{
+    std::lock_guard lock(g_modsSeenLock);
+    NSUserDefaults* const settings = NSUserDefaults.standardUserDefaults;
+    if (!strcmp(what, "deleted")) {
+        NSMutableArray* seen = [[settings stringArrayForKey:kModsSeen] ?: @[] mutableCopy];
+        [seen removeObject:name];
+        [settings setObject:seen forKey:kModsSeen];
+    }
+    PESModNote([NSString stringWithFormat:@"%s in the mod manager: %@", what, name]);
+}
+
+static void PESModsTakeStock(bool atStart)
+{
+    std::lock_guard lock(g_modsSeenLock);
+    NSFileManager* const fm = NSFileManager.defaultManager;
+    NSUserDefaults* const settings = NSUserDefaults.standardUserDefaults;
+    NSString* const mods = [NSString stringWithUTF8String:g_modsFolder.c_str()];
+    NSError* error = nil;
+    NSArray<NSString*>* const on = [fm contentsOfDirectoryAtPath:mods error:&error];
+    if (!on) { LOGW("mods: could not list Mods: %s", error.localizedDescription.UTF8String); return; }
+    NSArray<NSString*>* const off = [fm contentsOfDirectoryAtPath:[mods stringByAppendingPathComponent:@".disabled"] error:nil] ?: @[];
+    NSMutableSet<NSString*>* const now = [NSMutableSet set];
+    int counts[2] = {};
+    for (int k = 0; k < 2; k++)
+        for (NSString* name in k ? off : on) {
+            // The app's own: the joined list, its links and skip.txt.
+            if ([name hasPrefix:@"."] || [name hasPrefix:@"TOP "] || [name isEqualToString:@"DpFileList.bin"] ||
+                [name.pathExtension.lowercaseString isEqualToString:@"txt"]) continue;
+            [now addObject:name];
+            counts[k]++;
+            if (k && atStart) LOGI("mods: switched off: %s", name.UTF8String);
+        }
+    for (NSString* name in [settings stringArrayForKey:kModsSeen] ?: @[]) {
+        if ([now containsObject:name]) continue;
+        LOGW("mods: %s was there before and is gone; the app did not delete it", name.UTF8String);
+        PESModNote([NSString stringWithFormat:@"gone: %@", name]);
+        if (atStart) g_modsGone.push_back(name.UTF8String);
+    }
+    [settings setObject:[now.allObjects sortedArrayUsingSelector:@selector(compare:)] forKey:kModsSeen];
+    if (!atStart) return;
+    LOGI("mods: %d on, %d off", counts[0], counts[1]);
+    for (NSString* line in [settings stringArrayForKey:kModsHistory] ?: @[]) LOGI("mods: earlier: %s", line.UTF8String);
+}
+
+// Named on the launcher once, behind the other notices.
+- (void)tellOfMissingMods:(int)tries
+{
+    if (g_repairingPatches.load()) {
+        if (tries > 0) [self whenLauncherIsFree:2 tries:90 run:^{ [self tellOfMissingMods:tries - 1]; }];
+        return;
+    }
+    std::vector<std::string> gone;
+    { std::lock_guard lock(g_modsSeenLock); gone.swap(g_modsGone); }
+    if (gone.empty()) return;
+    NSMutableArray<NSString*>* names = [NSMutableArray array];
+    for (size_t k = 0; k < gone.size() && k < 5; k++) [names addObject:[NSString stringWithUTF8String:gone[k].c_str()] ?: @""];
+    if (gone.size() > 5) [names addObject:@"…"];
+    [self patchAlert:PESTr(@"มีมอดหายไป")
+             message:[NSString stringWithFormat:PESTr(@"ครั้งก่อนยังมีไฟล์นี้ แต่ตอนนี้ไม่พบแล้ว\n%@\n\nโหลดหรือนำเข้าใหม่ได้จากเมนูแพทช์"),
+                      [names componentsJoinedByString:@"\n"]]];
+}
+
 - (void)patchAlert:(NSString*)title message:(NSString*)msg
 {
     UIAlertController* a = [UIAlertController alertControllerWithTitle:title message:msg
@@ -4254,6 +4338,7 @@ static NSString* const kStoreBase = @"https://raw.githubusercontent.com/jamesmit
         install::RepairModPackages(modsS, savesS, repairReport);
         // Several mods may each ship a DpFileList.bin: join them into one.
         install::MergeDpFileLists(modsS, repairReport);
+        PESModsTakeStock(false);
         LOGI("patch-store: repair report:\n%s", repairReport.c_str());
         dispatch_async(dispatch_get_main_queue(), ^{
             [inst dismissViewControllerAnimated:YES completion:^{
@@ -4465,7 +4550,10 @@ static NSString* PESSizeText(unsigned long long n)
             return;
         }
         if (![fm moveItemAtPath:path toPath:dest error:&err]) LOGW("mods: could not move %s: %s", name.UTF8String, err.localizedDescription.UTF8String);
-        else LOGI("mods: %s %s", enabled ? "disabled" : "enabled", name.UTF8String);
+        else {
+            LOGI("mods: %s %s", enabled ? "disabled" : "enabled", name.UTF8String);
+            PESModChanged(name, enabled ? "switched off" : "switched on");
+        }
         [self showModManager];
     }]];
     [alert addAction:[UIAlertAction actionWithTitle:PESTr(@"ลบมอดนี้") style:UIAlertActionStyleDestructive handler:^(UIAlertAction*) {
@@ -4474,7 +4562,10 @@ static NSString* PESSizeText(unsigned long long n)
         [c addAction:[UIAlertAction actionWithTitle:PESTr(@"ลบ") style:UIAlertActionStyleDestructive handler:^(UIAlertAction*) {
             NSError* err = nil;
             if (![NSFileManager.defaultManager removeItemAtPath:path error:&err]) LOGW("mods: could not delete %s: %s", name.UTF8String, err.localizedDescription.UTF8String);
-            else LOGI("mods: deleted %s", name.UTF8String);
+            else {
+                LOGI("mods: deleted %s", name.UTF8String);
+                PESModChanged(name, "deleted");
+            }
             [self showModManager];
         }]];
         [c addAction:[UIAlertAction actionWithTitle:PESTr(@"ยกเลิก") style:UIAlertActionStyleCancel handler:^(UIAlertAction*) { [self showModManager]; }]];
@@ -5486,6 +5577,7 @@ static NSString* PESSizeText(unsigned long long n)
         PESReportsOfferCrash(self, [NSUserDefaults.standardUserDefaults stringForKey:@"stats_url"]);
     }];
     [self whenLauncherIsFree:4 tries:90 run:^{ [self warnIfMemoryLocked]; }];
+    [self whenLauncherIsFree:5 tries:90 run:^{ [self tellOfMissingMods:90]; }];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(launcherMusicSettingChanged)
                                                name:NSUserDefaultsDidChangeNotification object:nil];
     [self startWhenFilesAreThere];
@@ -6210,6 +6302,7 @@ static NSString* PESSizeText(unsigned long long n)
             std::string repairReport;
             install::RepairModPackages(mods, saves, repairReport);
             install::MergeDpFileLists(mods, repairReport);
+            PESModsTakeStock(false);
             LOGI("ios: mod picker imported %d:\n%s%s", imported, report.c_str(), repairReport.c_str());
             dispatch_async(dispatch_get_main_queue(), ^{
                 [busy dismissViewControllerAnimated:YES completion:^{
@@ -6780,6 +6873,7 @@ static NSString* PESSizeText(unsigned long long n)
             // to load); only one would be read, so join them before the game starts.
             std::string mergeReport;
             install::MergeDpFileLists(modsFolder, mergeReport);
+            @autoreleasepool { PESModsTakeStock(true); }
             g_repairingPatches.store(false);
         }).detach();
     }

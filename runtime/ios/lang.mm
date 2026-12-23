@@ -221,6 +221,8 @@ NSString* PESTr(NSString* thai)
         @"มีชื่อนี้อยู่แล้ว": @"That name already exists",
         @"มีมอดชื่อเดียวกันอีกฝั่ง ลบตัวใดตัวหนึ่งก่อน": @"A mod with the same name is on the other side; delete one of them first",
         @"ลบมอดนี้": @"Delete this mod",
+        @"มีมอดหายไป": @"A mod is missing",
+        @"ครั้งก่อนยังมีไฟล์นี้ แต่ตอนนี้ไม่พบแล้ว\n%@\n\nโหลดหรือนำเข้าใหม่ได้จากเมนูแพทช์": @"It was here last time but is gone now\n%@\n\nDownload or import it again from the patch menu",
         @"ลบมอด?": @"Delete mod?",
         @"%@ จะถูกลบออกจากเครื่อง กู้คืนไม่ได้": @"%@ will be deleted from this device and can't be recovered",
         @"ลบ": @"Delete",
