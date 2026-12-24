@@ -54,6 +54,7 @@
 #include <mach/mach_host.h>
 #include <mach/task_info.h>
 #include <mach/vm_statistics.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -6692,6 +6693,33 @@ static NSString* PESSizeText(unsigned long long n)
     }
 }
 
+// The console's whole 4 GB address space is reserved in one piece (guest_memory.cpp). iOS
+// gives an app on a device with 3 GB of RAM or less (iPhone XR) too little address space for
+// that, unless it is signed with extended-virtual-addressing; the game then ended at once
+// without a word. This is address space, not RAM: trying it costs nothing.
+- (BOOL)hasRoomForTheGame
+{
+    constexpr size_t space = size_t(1) << 32;
+    void* at = mmap(nullptr, space, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
+    if (at == MAP_FAILED) return NO;
+    munmap(at, space);
+    return YES;
+}
+
+- (void)tellNoRoomForTheGame
+{
+    LOGW("ios: no 4 GB of address space (%u MB of RAM); signed without extended-virtual-addressing?",
+         android::perf::TotalMemoryMB());
+    UIAlertController* a = [UIAlertController alertControllerWithTitle:PESTr(@"เครื่องนี้ยังเริ่มเกมไม่ได้")
+        message:PESTr(@"เครื่องแรม 3 GB (เช่น iPhone XR) ต้องเซ็นแอพใหม่โดยเปิด 2 ตัวเลือกนี้\n\n"
+            "• extended virtual addressing (จำเป็น)\n• increased memory limit (ช่วยลดการเด้ง)\n\n"
+            "ใบเซ็นต้องรองรับด้วย ถ้าเซ็นแล้วยังขึ้นข้อความนี้ ให้ถามร้านที่ออกใบเซ็น\n\n"
+            "เกมแนะนำแรม 4 GB ขึ้นไป เครื่องแรม 3 GB เข้าเกมได้แล้วก็ยังอาจเด้ง")
+        preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:PESTr(@"ตกลง") style:UIAlertActionStyleDefault handler:nil]];
+    if (!self.presentedViewController) [self presentViewController:a animated:YES completion:nil];
+}
+
 - (void)startWhenFilesAreThere
 {
     // Do not auto-install an older image or replace launcher state while a
@@ -6728,6 +6756,13 @@ static NSString* PESSizeText(unsigned long long n)
             _status.textColor = [UIColor colorWithRed:0.35 green:1.0 blue:0.48 alpha:1.0];
             _status.hidden = NO;
             [_downloadPanel bringSubviewToFront:_status];
+            return;
+        }
+        if (![self hasRoomForTheGame])
+        {
+            _playRequested = false;
+            [self startWhenFilesAreThere];   // back to "press PLAY"
+            [self tellNoRoomForTheGame];
             return;
         }
         // Keep the launcher visible while the renderer boots. Hiding it here

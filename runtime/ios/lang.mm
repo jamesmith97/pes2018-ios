@@ -427,6 +427,9 @@ NSString* PESTr(NSString* thai)
         @"%@\nโหลดหรือแตกไฟล์ไม่สำเร็จ ลองใหม่จะต่อจากไฟล์นี้": @"%@\nCould not download or unpack it. Trying again goes on from this file",
         @"โหลดไฟล์ถัดไป": @"Next file",
         @"ได้ %@ แล้ว เหลืออีก %lu ไฟล์\nไฟล์ถัดไป: %@": @"Got %@. %lu files to go\nNext: %@",
+        @"เครื่องนี้ยังเริ่มเกมไม่ได้": @"This device cannot start the game yet",
+        @"เครื่องแรม 3 GB (เช่น iPhone XR) ต้องเซ็นแอพใหม่โดยเปิด 2 ตัวเลือกนี้\n\n• extended virtual addressing (จำเป็น)\n• increased memory limit (ช่วยลดการเด้ง)\n\nใบเซ็นต้องรองรับด้วย ถ้าเซ็นแล้วยังขึ้นข้อความนี้ ให้ถามร้านที่ออกใบเซ็น\n\nเกมแนะนำแรม 4 GB ขึ้นไป เครื่องแรม 3 GB เข้าเกมได้แล้วก็ยังอาจเด้ง":
+            @"A device with 3 GB of RAM (such as the iPhone XR) needs the app signed again with these two options on\n\n• extended virtual addressing (required)\n• increased memory limit (fewer crashes)\n\nThe certificate must allow them. If this message still shows after signing, ask whoever issued the certificate\n\n4 GB of RAM or more is recommended; with 3 GB the game may still crash after it starts",
         @"ข้ามเวอร์ชันนี้": @"Skip this version",
         @"ภายหลัง": @"Later",
         @"🔑 ใส่ไฟล์กุญแจแล้ว · ของ %@": @"🔑 Key file added · %@'s",
