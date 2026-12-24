@@ -131,3 +131,12 @@ add_executable(dynamic-scale-test
     "${CMAKE_CURRENT_SOURCE_DIR}/dynamic_scale_test.cpp")
 target_include_directories(dynamic-scale-test PRIVATE "${PES17_RUNTIME}")
 add_test(NAME dynamic-scale COMMAND dynamic-scale-test)
+
+# ---- a mod archive's PC-made tables -------------------------------------------
+# The 26/27 pack's stadium list in the PC's byte order made the title fill the memory
+# (runtime/cpk_watch.cpp): turned round as it is read, everything else left alone.
+add_executable(cpk-watch-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/cpk_watch_test.cpp"
+    "${PES17_RUNTIME}/cpk_watch.cpp")
+target_include_directories(cpk-watch-test PRIVATE "${PES17_RUNTIME}")
+add_test(NAME cpk-watch COMMAND cpk-watch-test)

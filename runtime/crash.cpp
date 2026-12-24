@@ -633,18 +633,23 @@ extern "C" void PES17ReportBadIndirectCall(unsigned int guestAddress, const void
     // 83D5DE00 table, is called hundreds of times a second while the player drags
     // a man on the formation screen). A full report with a symbolicated backtrace
     // costs milliseconds, so that drag crawled. Report a target in full only the
-    // first few times, then once per 1000 calls.
+    // first few times, then once per 1000 calls, then each time the count doubles: a title
+    // stuck on one bad call made 100 million of them, and the lines pushed the start of the
+    // trouble out of a player's log (reports 43 to 45).
     {
         static std::mutex lock;
         static std::unordered_map<uint32_t, uint64_t> seen;
         uint64_t n;
+        bool tooManyTargets;
         {
             std::lock_guard g(lock);
             n = ++seen[guestAddress];
+            tooManyTargets = seen.size() > 40;
         }
+        if (tooManyTargets && n <= 3) return;
         if (n > 3)
         {
-            if (n % 1000 == 0)
+            if (n <= 10000 ? n % 1000 == 0 : (n & (n - 1)) == 0)
                 std::fprintf(stderr, "[W] indirect call to %08X skipped again (%llu times so far)\n", guestAddress,
                              (unsigned long long)n);
             return;

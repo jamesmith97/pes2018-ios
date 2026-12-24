@@ -146,6 +146,37 @@ namespace
         }
     };
 
+    uint32_t Le32(const uint8_t* p) { return uint32_t(p[3]) << 24 | uint32_t(p[2]) << 16 | uint32_t(p[1]) << 8 | p[0]; }
+    void Swap32(uint8_t* p) { std::swap(p[0], p[3]); std::swap(p[1], p[2]); }
+
+    // Two stadium tables that the 26/27 pack's first archive carries as the PC wrote them.
+    // Its last archive has them in the title's byte order and wins when the whole pack is
+    // there; with only a part installed the title took the PC ones, read a count of 15 as
+    // 251 million, and filled the memory (831FE238) until it crashed or hung at the start.
+    // Returns whether `data`, the whole of the entry, was turned round.
+    bool FixPcTable(const std::string& name, uint8_t* data, size_t size)
+    {
+        if (name == "common/etc/data_st_list.bin")
+        {
+            // A count, then that many stadium ids.
+            if (size < 8 || size % 4 || Be32(data) == Le32(data)) return false;
+            if (Le32(data) > size / 4 - 1) return false;
+            if (Be32(data) <= size / 4 - 1) return false;
+            for (size_t at = 0; at < size; at += 4) Swap32(data + at);
+            return true;
+        }
+        if (name == "common/etc/stadiumeditparam.bin")
+        {
+            // 12-byte records: a stadium id, then single bytes that are the same on both.
+            if (!size || size % 12) return false;
+            for (size_t at = 0; at < size; at += 12)
+                if (Le32(data + at) > 0xFFFF || (Le32(data + at) && Be32(data + at) <= 0xFFFF)) return false;
+            for (size_t at = 0; at < size; at += 12) Swap32(data + at);
+            return true;
+        }
+        return false;
+    }
+
     struct Entry { uint64_t offset, size; std::string name; bool logged = false; };
     struct Archive
     {
@@ -251,8 +282,19 @@ namespace
         {
             std::string dirName = t.Text(r, "DirName"), fileName = t.Text(r, "FileName");
             std::string name = dirName.empty() ? fileName : dirName + "/" + fileName;
+            uint64_t length = t.Number(r, "FileSize");
+            // Some packs have their columns' names scrambled; the order is always CRI's own:
+            // directory, name, size in the archive.
+            const auto& row = t.rows[r];
+            if (fileColumn < 0 && row.size() >= 3 && row[0].type == 0xA && row[1].type == 0xA && row[2].type != 0xA)
+            {
+                dirName = t.StringAt(row[0].stringAt);
+                name = t.StringAt(row[1].stringAt);
+                if (!name.empty() && !dirName.empty()) name = dirName + "/" + name;
+                length = row[2].number;
+            }
             if (name.empty()) name = "#" + std::to_string(t.Number(r, "ID", r));
-            a.entries.push_back({ base + t.Number(r, "FileOffset"), t.Number(r, "FileSize"), name });
+            a.entries.push_back({ base + t.Number(r, "FileOffset"), length, name });
             if (fileColumn < 0 || fileName.empty() || t.rows[r][fileColumn].type != 0xA) continue;
             const std::string lower = Lower(name);
             for (auto& pattern : skips)
@@ -339,7 +381,11 @@ namespace cpk_watch
         if (it != a.entries.begin()) --it;
         for (; it != a.entries.end() && it->offset < to; ++it)
         {
-            if (it->offset + std::max<uint64_t>(it->size, 1) <= from || it->logged) continue;
+            if (it->offset + std::max<uint64_t>(it->size, 1) <= from) continue;
+            if (it->size && it->offset >= from && it->offset + it->size <= to &&
+                FixPcTable(Lower(it->name), data + (it->offset - from), size_t(it->size)))
+                LOGI("cpk: %s: %s is the PC version's; its byte order was turned round", archive.c_str(), it->name.c_str());
+            if (it->logged) continue;
             it->logged = true;
             LOGI("cpk: %s -> %s (%llu bytes at %llu)", archive.c_str(), it->name.c_str(),
                  (unsigned long long)it->size, (unsigned long long)it->offset);
