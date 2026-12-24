@@ -35,8 +35,11 @@ jobs:
           echo "files: $n"; echo "ready=$ready" >> "$GITHUB_OUTPUT"
   build:
     needs: inputs
-    if: needs.inputs.outputs.ready == 'true'
-    runs-on: xcode-27
+    # GitHub had no free xcode-27 machine twice on 24 December, so this uses macos-26 and its older Metal compiler.
+    # The tool steps run even without the game files, so a broken setup shows before the upload.
+    runs-on: macos-26
+    env:
+      READY: ${{ needs.inputs.outputs.ready }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
@@ -61,7 +64,12 @@ jobs:
           xcodebuild -version
           xcrun -sdk iphoneos metal --version || xcodebuild -downloadComponent MetalToolchain
           bash fifa23/patch_source.sh "$RUNNER_TEMP/tl"
+      - name: Compile check
+        run: python3 "$RUNNER_TEMP/tl/dm/ios/tools/compile_check.py"
+        env:
+          GAME: 01001C8016B4E000
       - name: Game files
+        if: env.READY == 'true'
         env:
           KEYS: ${{ secrets.FIFA23_PROD_KEYS }}
         run: |
@@ -71,13 +79,14 @@ jobs:
           (umask 077; printf '%s\n' "$KEYS" > "$RUNNER_TEMP/prod.keys")
           df -h /System/Volumes/Data
       - name: Build
+        if: env.READY == 'true'
         run: |
           cd "$RUNNER_TEMP/tl"
           ./scripts/build-ios.sh --nsp-dir "$RUNNER_TEMP/game" --keys "$RUNNER_TEMP/prod.keys" -j 3 --out "$RUNNER_TEMP/FIFA23.ipa" > "$RUNNER_TEMP/build.log" 2>&1 || failed=1
           grep -E '^\[[0-9:]{8}\] ' "$RUNNER_TEMP/build.log" | grep -vE '\] (base|update):|not a readable container' || true
           [ -z "${failed:-}" ] || { echo "::error::The build failed; its log is in the private release"; exit 1; }
       - name: Send the app and log to the private release
-        if: always()
+        if: always() && env.READY == 'true'
         run: |
           rm -f "$RUNNER_TEMP/prod.keys"
           cd "$RUNNER_TEMP"; files=()
