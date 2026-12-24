@@ -4262,12 +4262,10 @@ static void PESModsTakeStock(bool atStart)
                 done = [NSFileManager.defaultManager moveItemAtPath:tmpPath toPath:finalPath error:&mvErr];
             }
             if (!done) {
-                LOGW("patch-store: %s failed: %s", name.UTF8String, why.c_str());
+                LOGW("patch-store: %s failed: %s; trying a single stream", name.UTF8String, why.c_str());
                 [NSFileManager.defaultManager removeItemAtPath:tmpPath error:nil];
                 [prog dismissViewControllerAnimated:YES completion:^{
-                    [self patchAlert:PESTr(@"ดาวน์โหลดไม่สำเร็จ")
-                        message:[NSString stringWithFormat:PESTr(@"%@\n%@\n\nกดโหลดแพทช์นี้อีกครั้ง จะต่อจากไฟล์ที่ค้าง ไฟล์ที่เสร็จแล้วไม่ต้องโหลดใหม่"),
-                                 name, [NSString stringWithUTF8String:why.c_str()] ?: @""]];
+                    [self startPatchFileSingle:pc index:index savingTo:finalPath];
                 }];
                 return;
             }
@@ -4276,6 +4274,53 @@ static void PESModsTakeStock(bool atStart)
             }];
         });
     });
+}
+
+// One file of such a patch through the background download manager, when the parallel
+// ranges could not be had. It also says why when a DNS profile or VPN is in the way.
+- (void)startPatchFileSingle:(NSDictionary*)p index:(NSUInteger)index savingTo:(NSString*)finalPath
+{
+    NSArray<NSDictionary*>* files = p[@"files"];
+    NSString* name = files[index][@"name"];
+    UIAlertController* prog = [UIAlertController
+        alertControllerWithTitle:[NSString stringWithFormat:PESTr(@"กำลังดาวน์โหลด %@\nไฟล์ %lu/%lu · %@"),
+            p[@"name"], (unsigned long)(index + 1), (unsigned long)files.count, name]
+        message:PESTr(@"เริ่มดาวน์โหลด…") preferredStyle:UIAlertControllerStyleAlert];
+    [prog addAction:[UIAlertAction actionWithTitle:PESTr(@"ยกเลิก") style:UIAlertActionStyleCancel
+        handler:^(UIAlertAction* _){ [self->_downloadManager cancel]; }]];
+    void (^begin)(void) = ^{
+        [self->_downloadManager startPatchURL:[NSURL URLWithString:files[index][@"url"]]
+            progress:^(int64_t received, int64_t expected, double speed) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (!prog.presentingViewController || expected <= 0) return;
+                    prog.message = [NSString stringWithFormat:@"%.0f%% · %@ / %@ · %.1f MB/s",
+                        100.0 * double(received) / double(expected),
+                        [NSByteCountFormatter stringFromByteCount:received countStyle:NSByteCountFormatterCountStyleFile],
+                        [NSByteCountFormatter stringFromByteCount:expected countStyle:NSByteCountFormatterCountStyleFile],
+                        speed / 1048576.0];
+                });
+            } completion:^(NSURL* fileURL, NSString* sha256, NSError* error) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    NSError* moveError = nil;
+                    BOOL done = fileURL && !error;
+                    if (done) {
+                        [NSFileManager.defaultManager removeItemAtPath:finalPath error:nil];
+                        done = [NSFileManager.defaultManager moveItemAtPath:fileURL.path toPath:finalPath error:&moveError];
+                    }
+                    [prog dismissViewControllerAnimated:YES completion:^{
+                        if (done) { [self startPatchFiles:p index:index + 1]; return; }
+                        NSError* why = error ?: moveError;
+                        LOGW("patch-store: %s failed on a single stream too: %s", name.UTF8String,
+                             why.localizedDescription.UTF8String ?: "");
+                        [self patchAlert:PESTr(@"ดาวน์โหลดไม่สำเร็จ")
+                            message:[NSString stringWithFormat:PESTr(@"%@\n%@\n\nกดโหลดแพทช์นี้อีกครั้ง จะต่อจากไฟล์ที่ค้าง ไฟล์ที่เสร็จแล้วไม่ต้องโหลดใหม่"),
+                                     name, why.localizedDescription ?: @""]];
+                    }];
+                });
+            }];
+    };
+    // Begun once the alert is up, so a failure at once can take it down again.
+    [self presentViewController:prog animated:YES completion:begin];
 }
 
 // The first 4 bytes decide the extension so the importer names it right; a zip

@@ -63,7 +63,7 @@ namespace
         [request setValue:@"identity" forHTTPHeaderField:@"Accept-Encoding"];
         // The one-byte probe should answer fast; a host that sits on it is
         // better left for the single-stream path than waited on for a minute.
-        if (from == 0 && to == 0) request.timeoutInterval = 20;
+        if (from == 0 && to == 0) request.timeoutInterval = 15;
         return request;
     }
 
@@ -311,7 +311,19 @@ bool ios::remote::DownloadToFile(NSURL* url, NSDictionary<NSString*, NSString*>*
     // false so the caller falls back to a plain single-stream download.
     if (![url.scheme.lowercaseString isEqualToString:@"https"]) { why = "not https"; return false; }
     uint64_t size = 0;
-    if (!Probe(url, headers, size, why)) { LOGI("patch-download: probe failed: %s", why.c_str()); return false; }
+    // The first contact is where a phone's network fails most (a pooled connection gone
+    // dead while the app slept, a slow DNS answer), so it gets three tries, each on a new
+    // connection. An HTTP answer is final: asking again only gets the same one.
+    for (int attempt = 1; !Probe(url, headers, size, why); ++attempt)
+    {
+        LOGI("patch-download: probe %d failed: %s", attempt, why.c_str());
+        if (attempt == 3 || why.rfind("HTTP ", 0) == 0 || (cancel && cancel->load())) return false;
+        dispatch_semaphore_t flushed = dispatch_semaphore_create(0);
+        [Session() flushWithCompletionHandler:^{ dispatch_semaphore_signal(flushed); }];
+        dispatch_semaphore_wait(flushed, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC));
+        [NSThread sleepForTimeInterval:1.0];
+        if (cancel && cancel->load()) return false;
+    }
     if (size == 0) { why = "empty file"; return false; }
     LOGI("patch-download: %s, %.1f MB, ranges ok", url.host.UTF8String ?: "?", double(size) / 1048576.0);
     if (progress) progress(0, size);
