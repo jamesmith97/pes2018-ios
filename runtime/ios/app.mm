@@ -29,6 +29,7 @@
 #include "../../launcher/disc.h"
 #include "../install/crypto.h"
 #include "../install/patches.h"
+#include "../install/unzip.h"
 #include "../log.h"
 #include "../run.h"
 #include "ios.h"
@@ -62,6 +63,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <functional>
 #include <fstream>
 #include <mutex>
@@ -4112,6 +4114,183 @@ static void PESModsTakeStock(bool atStart)
     [self presentViewController:page animated:YES completion:nil];
 }
 
+// ---- a patch's second home ----------------------------------------------------------
+// Catalog entry: @"mirror": @"https://gofile.io/d/..." beside @"files". A phone whose DNS
+// profile blocks GitHub opens that page in the app; the player presses its Download button
+// and the file is taken from there. A zip is unpacked while it downloads (install/unzip.h);
+// files that are not zipped are taken one at a time. What GitHub already gave is kept.
+static NSURL* PESPatchMirror(NSDictionary* p)
+{
+    NSString* text = [p[@"mirror"] isKindOfClass:NSString.class] ? p[@"mirror"] : nil;
+    if (![text hasPrefix:@"https://"] || ![p[@"files"] isKindOfClass:NSArray.class]) return nil;
+    return [NSURL URLWithString:text];
+}
+
+- (void)patchFailed:(NSDictionary*)p message:(NSString*)message
+{
+    UIAlertController* a = [UIAlertController alertControllerWithTitle:PESTr(@"ดาวน์โหลดไม่สำเร็จ") message:message
+        preferredStyle:UIAlertControllerStyleAlert];
+    if (PESPatchMirror(p))
+        [a addAction:[UIAlertAction actionWithTitle:PESTr(@"ใช้ลิงก์สำรอง") style:UIAlertActionStyleDefault
+            handler:^(UIAlertAction*) { [self openPatchMirror:p]; }]];
+    [a addAction:[UIAlertAction actionWithTitle:PESTr(@"ตกลง") style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+
+- (NSArray<NSString*>*)missingPatchFiles:(NSDictionary*)p
+{
+    const std::filesystem::path inbox = std::filesystem::path(g_modsFolder).parent_path() / "PatchInbox";
+    NSMutableArray<NSString*>* missing = [NSMutableArray array];
+    std::error_code ec;
+    for (NSDictionary* f in p[@"files"]) {
+        NSString* name = f[@"name"];
+        if (!std::filesystem::exists(inbox / name.UTF8String, ec)) [missing addObject:name];
+    }
+    return missing;
+}
+
+- (void)openPatchMirror:(NSDictionary*)p
+{
+    NSURL* page = PESPatchMirror(p);
+    if (!page || g_started.load()) return;
+    PESDownloadWebViewController* popup = [PESDownloadWebViewController new];
+    popup.modalPresentationStyle = UIModalPresentationFormSheet;
+    popup.preferredContentSize = CGSizeMake(900, 620);
+    popup.onDirectURL = ^(NSURL* url, NSDictionary<NSString*, NSString*>* headers) {
+        // The page closes itself after this returns; the progress alert waits for that.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            [self takePatch:p from:url headers:headers ?: @{}];
+        });
+    };
+    [self presentViewController:popup animated:YES completion:^{ [popup loadShareURL:page]; }];
+}
+
+- (void)takePatch:(NSDictionary*)p from:(NSURL*)url headers:(NSDictionary<NSString*, NSString*>*)headers
+{
+    const std::filesystem::path inbox = std::filesystem::path(g_modsFolder).parent_path() / "PatchInbox";
+    std::error_code ec; std::filesystem::create_directories(inbox, ec);
+    NSArray<NSString*>* missing = [self missingPatchFiles:p];
+    NSString* given = url.lastPathComponent ?: @"";
+    LOGI("patch-mirror: %s from %s, %lu files to get", given.UTF8String, url.host.UTF8String ?: "?", (unsigned long)missing.count);
+
+    auto cancel = std::make_shared<std::atomic<bool>>(false);
+    UIAlertController* prog = [UIAlertController
+        alertControllerWithTitle:[NSString stringWithFormat:PESTr(@"กำลังดาวน์โหลด\n%@"), p[@"name"]]
+        message:PESTr(@"กำลังเปิดไฟล์จากลิงก์สำรอง…") preferredStyle:UIAlertControllerStyleAlert];
+    [prog addAction:[UIAlertAction actionWithTitle:PESTr(@"ยกเลิก") style:UIAlertActionStyleCancel
+        handler:^(UIAlertAction* _){ cancel->store(true); }]];
+    [self presentViewController:prog animated:YES completion:nil];
+
+    // Told from the worker, shown twice a second.
+    __block CFAbsoluteTime lastT = CFAbsoluteTimeGetCurrent();
+    __block uint64_t lastB = 0;
+    void (^show)(NSString*, uint64_t, uint64_t) = ^(NSString* name, uint64_t got, uint64_t total) {
+        const CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+        if (now - lastT < 0.5) return;
+        const double speed = got > lastB ? double(got - lastB) / (now - lastT) : 0;
+        lastT = now; lastB = got;
+        NSString* text = [NSString stringWithFormat:@"%@\n%.0f%% · %@ / %@ · %.1f MB/s", name,
+            total ? 100.0 * double(got) / double(total) : 0,
+            [NSByteCountFormatter stringFromByteCount:int64_t(got) countStyle:NSByteCountFormatterCountStyleFile],
+            [NSByteCountFormatter stringFromByteCount:int64_t(total) countStyle:NSByteCountFormatterCountStyleFile],
+            speed / 1048576.0];
+        dispatch_async(dispatch_get_main_queue(), ^{ prog.message = text; });
+    };
+
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSString* failure = nil;
+        std::string why;
+        uint64_t size = 0;
+        bool loose = false;
+        // Unfinished files carry the name the next start clears away.
+        const std::filesystem::path part = inbox / ("patch-" + std::string(NSUUID.UUID.UUIDString.UTF8String) + ".part");
+        std::error_code fec;
+        if (!ios::remote::Probe(url, headers, size, why))
+            failure = PESTr(@"เปิดไฟล์จากลิงก์สำรองไม่ได้ ลองใหม่อีกครั้ง");
+        else
+        {
+            uint8_t magic[4] = {};
+            std::vector<install::ZipEntry> take;
+            uint64_t packed = 0, unpacked = 0;
+            {
+                const auto zip = ios::remote::Reader(url, headers, size);
+                std::vector<install::ZipEntry> entries;
+                if (size < 4 || !zip->ReadAt(0, magic, 4)) { why = "no first bytes"; failure = PESTr(@"เปิดไฟล์จากลิงก์สำรองไม่ได้ ลองใหม่อีกครั้ง"); }
+                else if (std::memcmp(magic, "PK\x03\x04", 4) != 0) loose = [missing containsObject:given];
+                else if (!install::ReadZipDirectory(*zip, entries, why)) failure = PESTr(@"ไฟล์ zip เสียหรือโหลดมาไม่ครบ ลองใหม่อีกครั้ง");
+                else
+                    for (const install::ZipEntry& e : entries)
+                    {
+                        NSString* base = [NSString stringWithUTF8String:std::filesystem::path(e.name).filename().c_str()];
+                        if (!base || ![missing containsObject:base]) continue;
+                        take.push_back(e);
+                        packed += e.packed; unpacked += e.size;
+                    }
+                if (!failure && !loose && take.empty())
+                {
+                    why = "nothing of the patch in it";
+                    failure = PESTr(@"ไฟล์นี้ไม่มีไฟล์ของแพทช์ หรือเป็นชนิดที่แอพแตกไม่ได้ (รองรับ .zip เท่านั้น)");
+                }
+                NSNumber* room = nil;
+                [[NSURL fileURLWithPath:[NSString stringWithUTF8String:inbox.c_str()]] getResourceValue:&room
+                    forKey:NSURLVolumeAvailableCapacityForImportantUsageKey error:nil];
+                const uint64_t need = (loose ? size : unpacked) + (300ull << 20);
+                if (!failure && room.unsignedLongLongValue && room.unsignedLongLongValue < need)
+                {
+                    why = "not enough space";
+                    failure = [NSString stringWithFormat:PESTr(@"พื้นที่ว่างไม่พอ ต้องมีอย่างน้อย %@"),
+                        [NSByteCountFormatter stringFromByteCount:int64_t(need) countStyle:NSByteCountFormatterCountStyleFile]];
+                }
+                uint64_t before = 0;
+                for (const install::ZipEntry& e : take)
+                {
+                    if (failure || cancel->load()) break;
+                    const std::string base = std::filesystem::path(e.name).filename().string();
+                    NSString* shown = [NSString stringWithUTF8String:base.c_str()];
+                    const bool ok = install::ExtractZipEntry(*zip, e, part, [&](uint64_t done) {
+                        show(shown, before + done, packed);
+                        return !cancel->load();
+                    }, why);
+                    if (ok) std::filesystem::rename(part, inbox / base, fec);
+                    if (!ok || fec)
+                    {
+                        if (fec) why = fec.message();
+                        failure = [NSString stringWithFormat:PESTr(@"%@\nโหลดหรือแตกไฟล์ไม่สำเร็จ ลองใหม่จะต่อจากไฟล์นี้"), shown];
+                    }
+                    else before += e.packed;
+                }
+            }
+            if (loose && !failure && !cancel->load())
+            {
+                const bool ok = ios::remote::DownloadToFile(url, headers, [NSString stringWithUTF8String:part.c_str()], cancel.get(),
+                    ^(uint64_t got, uint64_t total) { show(given, got, total); }, why);
+                if (ok) std::filesystem::rename(part, inbox / given.UTF8String, fec);
+                if (!ok || fec) failure = [NSString stringWithFormat:PESTr(@"%@\nโหลดหรือแตกไฟล์ไม่สำเร็จ ลองใหม่จะต่อจากไฟล์นี้"), given];
+            }
+        }
+        const bool stopped = cancel->load();
+        std::filesystem::remove(part, fec);
+        if (failure && !stopped) LOGW("patch-mirror: %s", why.c_str());
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (stopped) return;   // the button closed the alert already
+            [prog dismissViewControllerAnimated:YES completion:^{
+                if (failure) { [self patchFailed:p message:failure]; return; }
+                NSArray<NSString*>* rest = [self missingPatchFiles:p];
+                LOGI("patch-mirror: %lu files still missing", (unsigned long)rest.count);
+                if (!loose || !rest.count) { [self startPatchFiles:p index:0]; return; }   // installs, or gets what the zip lacked
+                UIAlertController* more = [UIAlertController alertControllerWithTitle:PESTr(@"โหลดไฟล์ถัดไป")
+                    message:[NSString stringWithFormat:PESTr(@"ได้ %@ แล้ว เหลืออีก %lu ไฟล์\nไฟล์ถัดไป: %@"), given,
+                        (unsigned long)rest.count, rest.firstObject]
+                    preferredStyle:UIAlertControllerStyleAlert];
+                [more addAction:[UIAlertAction actionWithTitle:PESTr(@"เปิดหน้าดาวน์โหลด") style:UIAlertActionStyleDefault
+                    handler:^(UIAlertAction*) { [self openPatchMirror:p]; }]];
+                [more addAction:[UIAlertAction actionWithTitle:PESTr(@"ภายหลัง") style:UIAlertActionStyleCancel handler:nil]];
+                [self presentViewController:more animated:YES completion:nil];
+            }];
+        });
+    });
+}
+
 - (void)startPatchDownload:(NSDictionary*)p
 {
     if ([p[@"files"] isKindOfClass:NSArray.class]) { [self startPatchFiles:p index:0]; return; }
@@ -4222,6 +4401,9 @@ static void PESModsTakeStock(bool atStart)
         message:PESTr(@"เริ่มดาวน์โหลด…") preferredStyle:UIAlertControllerStyleAlert];
     [prog addAction:[UIAlertAction actionWithTitle:PESTr(@"ยกเลิก") style:UIAlertActionStyleCancel
         handler:^(UIAlertAction* _){ cancel->store(true); [self->_downloadManager cancel]; }]];
+    if (PESPatchMirror(p))
+        [prog addAction:[UIAlertAction actionWithTitle:PESTr(@"ใช้ลิงก์สำรอง") style:UIAlertActionStyleDefault
+            handler:^(UIAlertAction* _){ cancel->store(true); [self openPatchMirror:p]; }]];
     [self presentViewController:prog animated:YES completion:nil];
 
     __block CFAbsoluteTime lastT = CFAbsoluteTimeGetCurrent();
@@ -4288,6 +4470,9 @@ static void PESModsTakeStock(bool atStart)
         message:PESTr(@"เริ่มดาวน์โหลด…") preferredStyle:UIAlertControllerStyleAlert];
     [prog addAction:[UIAlertAction actionWithTitle:PESTr(@"ยกเลิก") style:UIAlertActionStyleCancel
         handler:^(UIAlertAction* _){ [self->_downloadManager cancel]; }]];
+    if (PESPatchMirror(p))
+        [prog addAction:[UIAlertAction actionWithTitle:PESTr(@"ใช้ลิงก์สำรอง") style:UIAlertActionStyleDefault
+            handler:^(UIAlertAction* _){ [self->_downloadManager cancel]; [self openPatchMirror:p]; }]];
     void (^begin)(void) = ^{
         [self->_downloadManager startPatchURL:[NSURL URLWithString:files[index][@"url"]]
             progress:^(int64_t received, int64_t expected, double speed) {
@@ -4312,9 +4497,9 @@ static void PESModsTakeStock(bool atStart)
                         NSError* why = error ?: moveError;
                         LOGW("patch-store: %s failed on a single stream too: %s", name.UTF8String,
                              why.localizedDescription.UTF8String ?: "");
-                        [self patchAlert:PESTr(@"ดาวน์โหลดไม่สำเร็จ")
-                            message:[NSString stringWithFormat:PESTr(@"%@\n%@\n\nกดโหลดแพทช์นี้อีกครั้ง จะต่อจากไฟล์ที่ค้าง ไฟล์ที่เสร็จแล้วไม่ต้องโหลดใหม่"),
-                                     name, why.localizedDescription ?: @""]];
+                        [self patchFailed:p message:[NSString stringWithFormat:
+                            PESTr(@"%@\n%@\n\nกดโหลดแพทช์นี้อีกครั้ง จะต่อจากไฟล์ที่ค้าง ไฟล์ที่เสร็จแล้วไม่ต้องโหลดใหม่"),
+                            name, why.localizedDescription ?: @""]];
                     }];
                 });
             }];

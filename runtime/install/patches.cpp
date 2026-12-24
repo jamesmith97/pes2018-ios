@@ -30,7 +30,7 @@
 #endif
 
 #ifdef PES17_IOS
-#include <zlib.h>   // the iOS SDK ships zlib; used to unzip dropped .zip patches
+#include "unzip.h"
 #endif
 
 namespace fs = std::filesystem;
@@ -207,72 +207,20 @@ namespace
     }
 
 #ifdef PES17_IOS
-    uint16_t Le16(const uint8_t* p) { return uint16_t(p[0]) | uint16_t(p[1]) << 8; }
-    uint32_t Le32(const uint8_t* p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24; }
-
-    bool InflateRaw(const uint8_t* in, size_t inSize, std::vector<uint8_t>& out, size_t expected)
-    {
-        out.assign(expected, 0);
-        if (!expected) return true;
-        z_stream s{};
-        if (inflateInit2(&s, -MAX_WBITS) != Z_OK) return false;
-        s.next_in = const_cast<Bytef*>(in);
-        s.avail_in = uInt(inSize);
-        s.next_out = out.data();
-        s.avail_out = uInt(expected);
-        const int r = inflate(&s, Z_FINISH);
-        inflateEnd(&s);
-        return (r == Z_STREAM_END || r == Z_OK) && s.total_out == expected;
-    }
-
-    // Unzip into destDir, keeping each entry's path. STORE and DEFLATE only; a
-    // zip64 entry (size 0xFFFFFFFF) or another method is skipped with a note.
+    // Unzip into destDir, keeping each entry's path, a piece at a time: a pack of several
+    // GB does not fit in memory. An entry that cannot be unpacked is skipped with a note.
     bool ExtractZip(const fs::path& zipPath, const fs::path& destDir, std::string& report)
     {
-        std::vector<uint8_t> z;
-        if (!ReadFile(zipPath, z) || z.size() < 22) { report += "  could not read the zip\n"; return false; }
-        // End-of-central-directory record: scan back for PK\x05\x06.
-        size_t eocd = SIZE_MAX;
-        for (size_t i = z.size() - 22 + 1; i-- > 0; )
-        {
-            if (z[i] == 0x50 && z[i + 1] == 0x4B && z[i + 2] == 0x05 && z[i + 3] == 0x06) { eocd = i; break; }
-            if (z.size() - i > size_t(0xFFFF) + 22) break;
-        }
-        if (eocd == SIZE_MAX) { report += "  not a valid zip (no directory)\n"; return false; }
-        const uint16_t count = Le16(&z[eocd + 10]);
-        uint32_t cd = Le32(&z[eocd + 16]);
-        std::error_code ec;
+        const auto zip = install::OpenLocalFile(zipPath);
+        std::vector<install::ZipEntry> entries;
+        std::string error;
+        if (!zip) { report += "  could not read the zip\n"; return false; }
+        if (!install::ReadZipDirectory(*zip, entries, error)) { report += "  " + error + "\n"; return false; }
         int wrote = 0;
-        for (uint16_t i = 0; i < count && size_t(cd) + 46 <= z.size(); i++)
+        for (const install::ZipEntry& e : entries)
         {
-            if (Le32(&z[cd]) != 0x02014b50) break;
-            const uint16_t method     = Le16(&z[cd + 10]);
-            const uint32_t compSize   = Le32(&z[cd + 20]);
-            const uint32_t uncompSize = Le32(&z[cd + 24]);
-            const uint16_t nameLen    = Le16(&z[cd + 28]);
-            const uint16_t extraLen   = Le16(&z[cd + 30]);
-            const uint16_t commentLen = Le16(&z[cd + 32]);
-            const uint32_t localOff   = Le32(&z[cd + 42]);
-            std::string name(reinterpret_cast<const char*>(&z[cd + 46]), std::min<size_t>(nameLen, z.size() - cd - 46));
-            cd += 46u + nameLen + extraLen + commentLen;
-            if (name.empty() || name.back() == '/') continue;              // a directory entry
-            for (char& c : name) if (c == '\\') c = '/';
-            if (name.find("..") != std::string::npos || name.front() == '/') continue;  // unsafe path
-            if (compSize == 0xFFFFFFFFu || uncompSize == 0xFFFFFFFFu) { report += "  " + name + ": zip64 not supported\n"; continue; }
-            if (size_t(localOff) + 30 > z.size() || Le32(&z[localOff]) != 0x04034b50) continue;
-            const uint16_t lNameLen  = Le16(&z[localOff + 26]);
-            const uint16_t lExtraLen = Le16(&z[localOff + 28]);
-            const size_t dataAt = size_t(localOff) + 30 + lNameLen + lExtraLen;
-            if (dataAt + compSize > z.size()) continue;
-            std::vector<uint8_t> data;
-            if (method == 0) data.assign(z.begin() + dataAt, z.begin() + dataAt + compSize);
-            else if (method == 8) { if (!InflateRaw(&z[dataAt], compSize, data, uncompSize)) { report += "  could not unpack " + name + "\n"; continue; } }
-            else { report += "  " + name + ": unsupported compression\n"; continue; }
-            const fs::path out = destDir / fs::path(name);
-            fs::create_directories(out.parent_path(), ec);
-            std::ofstream o(out, std::ios::binary);
-            o.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
-            wrote++;
+            if (install::ExtractZipEntry(*zip, e, destDir / fs::path(e.name), nullptr, error)) wrote++;
+            else report += "  " + e.name + ": " + error + "\n";
         }
         if (!wrote) { report += "  the zip had nothing to extract\n"; return false; }
         return true;

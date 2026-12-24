@@ -3,8 +3,10 @@
 // server and the installer reads the parts it needs with HTTP range requests
 // (launcher/disc.h, RandomAccess), so the 8.7 GB image is never stored.
 #import <Foundation/Foundation.h>
+#include "../../launcher/disc.h"
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <string>
 
 namespace ios::remote
@@ -18,6 +20,9 @@ namespace ios::remote
     // Remembers the link under a short name the installer is given instead
     // of the URL ("remote:1"), so links with tokens stay out of the log.
     std::string Register(NSURL* url, NSDictionary<NSString*, NSString*>* headers, uint64_t size);
+
+    // Reads a probed link in ranges, fetching ahead (install/unzip.h unpacks from it).
+    std::unique_ptr<install::RandomAccess> Reader(NSURL* url, NSDictionary<NSString*, NSString*>* headers, uint64_t size);
 
     // Hands install::Source::Open the reader for such names. Once, at start.
     void Install();

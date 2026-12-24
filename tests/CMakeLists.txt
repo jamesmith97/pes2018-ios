@@ -140,3 +140,17 @@ add_executable(cpk-watch-test
     "${PES17_RUNTIME}/cpk_watch.cpp")
 target_include_directories(cpk-watch-test PRIVATE "${PES17_RUNTIME}")
 add_test(NAME cpk-watch COMMAND cpk-watch-test)
+
+# ---- unzipping a pack as it downloads ------------------------------------------
+# runtime/install/unzip.cpp: stored, deflated and zip64 archives, a damaged entry, a
+# cancelled one, and paths that would leave the folder.
+find_package(ZLIB)
+if(ZLIB_FOUND)
+    add_executable(unzip-test
+        "${CMAKE_CURRENT_SOURCE_DIR}/unzip_test.cpp"
+        "${PES17_RUNTIME}/install/unzip.cpp")
+    target_include_directories(unzip-test PRIVATE "${PES17_RUNTIME}")
+    target_compile_definitions(unzip-test PRIVATE PES17_UNZIP_TEST=1)
+    target_link_libraries(unzip-test PRIVATE ZLIB::ZLIB)
+    add_test(NAME unzip COMMAND unzip-test)
+endif()

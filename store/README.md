@@ -27,6 +27,10 @@ A list. Each entry has `id`, `name`, optional `desc`, and either one `url` or
 `files` (each `name` + `url`; the file is saved under `name`). Links must be
 https. A save file keeps its save name, e.g. `EDIT00000000`.
 
+An entry with `files` may also have `mirror` (build 148+): a download page (gofile) the app
+opens for phones that cannot reach GitHub. It holds either one .zip with the same files or
+the files themselves; .rar and .7z are not unpacked.
+
 ```json
 [
   { "id": "thai18", "name": "แพทช์ภาษาไทย", "desc": "เมนูภาษาไทย",

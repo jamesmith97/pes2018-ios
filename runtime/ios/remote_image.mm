@@ -296,6 +296,12 @@ std::string ios::remote::Register(NSURL* url, NSDictionary<NSString*, NSString*>
     return name;
 }
 
+std::unique_ptr<install::RandomAccess> ios::remote::Reader(NSURL* url, NSDictionary<NSString*, NSString*>* headers,
+                                                          uint64_t size)
+{
+    return std::make_unique<HttpAccess>(Target{ url, [headers copy] ?: @{}, size });
+}
+
 void ios::remote::Install()
 {
     install::SetRemoteOpener(&Open);
