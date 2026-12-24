@@ -43,6 +43,7 @@
 #import "reports.h"
 #import "cloudsave.h"
 #import "donate.h"
+#import "updater.h"
 
 #include <filesystem>
 #include <pthread.h>
@@ -5633,9 +5634,8 @@ static NSString* PESSizeText(unsigned long long n)
 
 // ---- in-app update check ---------------------------------------------------------
 // On launch, read a small public manifest (updates.json) and, if it names a build
-// newer than this one, offer a one-tap link to the latest IPA. iOS cannot replace
-// the app's own signed code, so the install still goes through ESign; this only
-// tells the player an update exists and where to get it.
+// newer than this one, offer it. iOS cannot replace the app's own signed code, so the
+// player's signing app does the installing; updater.h fetches the IPA and hands it over.
 - (void)checkForUpdateOnce
 {
     static BOOL done = NO;
@@ -6185,7 +6185,7 @@ static NSString* PESSizeText(unsigned long long n)
         completionHandler:^(NSData* data, NSURLResponse* response, NSError* error) {
             // Parse off the network thread, then act on the main thread.
             NSInteger latest = 0;
-            NSString* ver = @"", *notes = @"", *url = @"";
+            NSString* ver = @"", *notes = @"", *url = @"", *ipa = @"", *sha256 = @"";
             NSDictionary* announcement = nil;
             BOOL ok = NO;
             if (data && !error) {
@@ -6196,6 +6196,8 @@ static NSString* PESSizeText(unsigned long long n)
                     ver = [m[@"version"] isKindOfClass:NSString.class] ? m[@"version"] : @"";
                     notes = [m[@"notes"] isKindOfClass:NSString.class] ? m[@"notes"] : @"";
                     url = [m[@"url"] isKindOfClass:NSString.class] ? m[@"url"] : @"";
+                    ipa = [m[@"ipa_url"] isKindOfClass:NSString.class] ? m[@"ipa_url"] : @"";
+                    sha256 = [m[@"ipa_sha256"] isKindOfClass:NSString.class] ? m[@"ipa_sha256"] : @"";
                     announcement = [m[@"announcement"] isKindOfClass:NSDictionary.class] ? m[@"announcement"] : nil;
                     ok = (latest > 0);
                 }
@@ -6214,6 +6216,7 @@ static NSString* PESSizeText(unsigned long long n)
                     if (!v) return;
                     const NSInteger current = [[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"] integerValue];
                     if (latest <= current) {
+                        [PESUpdater removeDownloads];
                         if (manual) [v showUpdateResultMessage:PESTr(@"คุณใช้เวอร์ชันล่าสุดแล้ว ✓")];
                         return;
                     }
@@ -6221,7 +6224,7 @@ static NSString* PESSizeText(unsigned long long n)
                         NSString* skip = [NSUserDefaults.standardUserDefaults stringForKey:@"update_skip_build"];
                         if (skip && skip.integerValue == latest) return;  // honoured only for the silent launch check
                     }
-                    [v showUpdateAlertForBuild:latest version:ver notes:notes url:url];
+                    [v showUpdateAlertForBuild:latest version:ver notes:notes url:url ipa:ipa sha256:sha256];
                 };
                 // The owner's announcement comes first, then the update notice.
                 if (manual || ![s showAnnouncement:announcement then:tellUpdate]) tellUpdate();
@@ -6276,6 +6279,7 @@ static NSString* PESSizeText(unsigned long long n)
 }
 
 - (void)showUpdateAlertForBuild:(NSInteger)build version:(NSString*)version notes:(NSString*)notes url:(NSString*)url
+                            ipa:(NSString*)ipa sha256:(NSString*)sha256
 {
     NSString* head = version.length ? [NSString stringWithFormat:PESTr(@"เวอร์ชัน %@ (build %ld)"), version, (long)build]
                                     : [NSString stringWithFormat:@"build %ld", (long)build];
@@ -6284,10 +6288,13 @@ static NSString* PESSizeText(unsigned long long n)
                                                               message:message
                                                        preferredStyle:UIAlertControllerStyleAlert];
     NSURL* link = url.length ? [NSURL URLWithString:url] : nil;
-    if (link) {
-        [a addAction:[UIAlertAction actionWithTitle:PESTr(@"ดาวน์โหลด") style:UIAlertActionStyleDefault
+    NSURL* direct = ipa.length ? [NSURL URLWithString:ipa] : nil;
+    if (link || direct) {
+        __weak PESViewController* weakSelf = self;
+        [a addAction:[UIAlertAction actionWithTitle:PESTr(@"อัพเดท") style:UIAlertActionStyleDefault
             handler:^(UIAlertAction* _) {
-                [UIApplication.sharedApplication openURL:link options:@{} completionHandler:nil];
+                PESViewController* s = weakSelf;
+                if (s) [PESUpdater offerBuild:build page:link ipa:direct sha256:sha256 from:s];
             }]];
     }
     [a addAction:[UIAlertAction actionWithTitle:PESTr(@"ข้ามเวอร์ชันนี้") style:UIAlertActionStyleDestructive

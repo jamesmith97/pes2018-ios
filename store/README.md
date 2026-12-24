@@ -8,6 +8,10 @@ page (no new build needed). Editing them does not start an IPA build.
 `pes18-build-N`). Players on an older build see "มีอัพเดทใหม่" with `notes` and a
 button that opens `url` (a link players can open, not the private release).
 
+`ipa_url` (optional, https, build 146+) is a link straight to the IPA itself, not a
+page. With it the player can also download inside the app and pass the file to any
+signing app. `ipa_sha256` (optional) is its checksum; a file that differs is refused.
+
 `stats_url` (optional) is the counter worker (tools/stats-worker) behind the
 launcher's ❤️ button and player count.
 
