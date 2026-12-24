@@ -1,0 +1,69 @@
+# Feasibility probe: can ohxiaoguang/touchline23 (MIT) be built for iPadOS on a GitHub macos-26 runner?
+# Uses no game files and no keys: the two game modules and the shader libraries are blank stand-ins.
+name: FIFA23 runner probe
+on:
+  push:
+    branches: [claude/project-thread-26uks9]
+    paths: ['.github/workflows/fifa23-runner-probe.yml', 'tools/fifa23_probe_inputs.py']
+permissions:
+  contents: read
+env:
+  GAME: 01001C8016B4E000
+  TL_REV: 229be41
+jobs:
+  probe:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Machine
+        run: |
+          sw_vers; uname -m; sysctl -n hw.memsize hw.ncpu; df -h /System/Volumes/Data
+          xcodebuild -version; xcrun -sdk iphoneos metal --version; dotnet --version
+          ls -d /Applications/Xcode*.app
+      - name: Touchline 23 source and tools
+        run: |
+          git clone -q https://github.com/ohxiaoguang/touchline23 "$RUNNER_TEMP/tl"
+          git -C "$RUNNER_TEMP/tl" checkout -q "$TL_REV"
+          brew install -q xcodegen || true
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q -r "$RUNNER_TEMP/tl/scripts/requirements-fifa23.txt" fonttools
+          # The SPIRV-Cross bottle that the project's tool lock was measured with
+          mkdir -p "$RUNNER_TEMP/sc"
+          curl -fsSL -H 'Authorization: Bearer QQ==' -o "$RUNNER_TEMP/sc.tgz" https://ghcr.io/v2/homebrew/core/spirv-cross/blobs/sha256:3bd332f91d03227a11522d36e33c58736ddae7fff83db42d838ad3181a447eda
+          shasum -a 256 "$RUNNER_TEMP/sc.tgz"
+          tar xzf "$RUNNER_TEMP/sc.tgz" -C "$RUNNER_TEMP/sc"
+          dirname "$(find "$RUNNER_TEMP/sc" -name spirv-cross -type f -path '*bin*' | head -1)" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+          echo "DOTNET_ROOT=$(dirname "$(python3 -c 'import os,shutil;print(os.path.realpath(shutil.which("dotnet")))')")" >> "$GITHUB_ENV"
+      - name: Tool lock
+        if: always()
+        run: python3 "$RUNNER_TEMP/tl/dm/gfx/tools/dmsh_chain.py" --check-tools || echo "TOOLS DIFFER"
+      - name: Container extractor
+        if: always()
+        run: dotnet build "$RUNNER_TEMP/tl/dm/tools/nx_extract/nx_extract.csproj" -c Release -o "$RUNNER_TEMP/nx" | tail -4
+      - name: Mac host
+        if: always()
+        run: make -C "$RUNNER_TEMP/tl/dm/host" GEN="$RUNNER_TEMP/gen" HOST="$RUNNER_TEMP/dmhost" dmhost -j3 > mac.log 2>&1 && echo MAC HOST OK || { grep -E 'error' mac.log | head -20; tail -5 mac.log; exit 1; }
+      - name: iPad app, stock and M1 flags
+        if: always()
+        run: |
+          cd "$RUNNER_TEMP"
+          python3 "$GITHUB_WORKSPACE/tools/fifa23_probe_inputs.py" tl in
+          bad=0
+          for cpu in apple-a18 apple-m1; do
+            sed -i '' -E "s/-mcpu=apple-[a-z0-9]+/-mcpu=$cpu/" tl/dm/ios/project.yml
+            if W="$PWD/w-$cpu" PATCHED="$PWD/in/patched" ROMFS="$PWD/in/RomFS" MSL_IOS="$PWD/in/ios" AOC= DM_RESOURCE_BACKEND=nsp \
+              DM_IOS_BUILD_DIR="$PWD/p-$cpu" DM_GAMES_DIR="$PWD/in/profile" DM_GAMES_FIRST=1 DM_DISPLAY_NAME=Probe DM_APP_VERSION=1.0 \
+              DM_ICON="$PWD/tl/assets/app-icon/touchline23.png" bash tl/dm/ios/tools/build_ipa.sh "$PWD/$cpu.ipa"; then
+              bin="w-$cpu/build/ios/pkg/dd/Build/Products/Release-iphoneos/DmIOS.app/DmIOS"
+              xcrun vtool -show-build "$bin" | grep -E 'platform|minos|sdk'
+              echo "== $cpu: instructions an M1 does not have"
+              xcrun llvm-objdump -d --no-show-raw-insn --mattr=+all "$bin" 2>/dev/null | awk '{print $2}' | \
+                grep -E '^(smstart|smstop|rdsvl|bfdot|bfmmla|bfcvtn?2?|bfmlal[bt]|smmla|ummla|usmmla|usdot|sudot|wfet|wfit|ld64b|st64b.*)$' | sort | uniq -c || echo none
+            else bad=1; grep -E 'error:' "w-$cpu/build/ios/pkg/build.log" | head; fi
+          done
+          exit $bad
+      - name: Disk after
+        if: always()
+        run: df -h /System/Volumes/Data; du -sh "$RUNNER_TEMP"/* | sort -h | tail -12
