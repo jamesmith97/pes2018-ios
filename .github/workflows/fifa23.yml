@@ -1,0 +1,87 @@
+# Builds an unsigned FIFA 23 iPad app from the owner's own game files with ohxiaoguang/touchline23 (MIT).
+# The game files come from, and the app goes to, the private release repository: the app holds game code, for the
+# owner's own use. This repository's logs are public, so the full build log goes to the private release too.
+name: FIFA23 build
+on:
+  push:
+    branches: [claude/project-thread-26uks9]
+    paths: ['.github/workflows/fifa23.yml', 'fifa23/**']
+permissions:
+  contents: read
+concurrency:
+  group: fifa23
+env:
+  TL_REV: 229be41
+  GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+  RELEASE_REPO: ${{ secrets.RELEASE_REPO }}
+jobs:
+  inputs:
+    runs-on: ubuntu-latest
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the part joiner
+        run: bash fifa23/test_join_parts.sh
+      - name: Are the game files and keys there?
+        id: check
+        env:
+          KEYS: ${{ secrets.FIFA23_PROD_KEYS }}
+        run: |
+          ready=true
+          [ -n "$KEYS" ] || { echo "::notice::The secret FIFA23_PROD_KEYS is not set"; ready=false; }
+          n=$(gh release view game-files-fifa23 --repo "$RELEASE_REPO" --json assets --jq '.assets | length' 2>/dev/null) || n=0
+          [ "$n" -gt 0 ] || { echo "::notice::The private release game-files-fifa23 has no files"; ready=false; }
+          echo "files: $n"; echo "ready=$ready" >> "$GITHUB_OUTPUT"
+  build:
+    needs: inputs
+    if: needs.inputs.outputs.ready == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          # Xcode 27.1 has the Metal compiler the shaders were tested with
+          for v in 27.1 27.2; do [ -d "/Applications/Xcode_$v.app" ] && { echo "DEVELOPER_DIR=/Applications/Xcode_$v.app/Contents/Developer" >> "$GITHUB_ENV"; break; }; done
+          git clone -q https://github.com/ohxiaoguang/touchline23 "$RUNNER_TEMP/tl"
+          git -C "$RUNNER_TEMP/tl" checkout -q "$TL_REV"
+          command -v xcodegen > /dev/null || brew install -q xcodegen
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q -r "$RUNNER_TEMP/tl/scripts/requirements-fifa23.txt" fonttools
+          mkdir "$RUNNER_TEMP/sc"
+          curl -fsSL -H 'Authorization: Bearer QQ==' -o "$RUNNER_TEMP/sc.tgz" https://ghcr.io/v2/homebrew/core/spirv-cross/blobs/sha256:3bd332f91d03227a11522d36e33c58736ddae7fff83db42d838ad3181a447eda
+          echo "3bd332f91d03227a11522d36e33c58736ddae7fff83db42d838ad3181a447eda  $RUNNER_TEMP/sc.tgz" | shasum -a 256 -c -
+          tar xzf "$RUNNER_TEMP/sc.tgz" -C "$RUNNER_TEMP/sc"
+          dirname "$(find "$RUNNER_TEMP/sc" -name spirv-cross -type f -path '*bin*' | head -1)" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+          echo "DOTNET_ROOT=$(dirname "$(python3 -c 'import os,shutil;print(os.path.realpath(shutil.which("dotnet")))')")" >> "$GITHUB_ENV"
+      - name: Patch the source
+        run: |
+          xcodebuild -version
+          xcrun -sdk iphoneos metal --version || xcodebuild -downloadComponent MetalToolchain
+          bash fifa23/patch_source.sh "$RUNNER_TEMP/tl"
+      - name: Game files
+        env:
+          KEYS: ${{ secrets.FIFA23_PROD_KEYS }}
+        run: |
+          mkdir "$RUNNER_TEMP/game"
+          gh release download game-files-fifa23 --repo "$RELEASE_REPO" --dir "$RUNNER_TEMP/game"
+          bash fifa23/join_parts.sh "$RUNNER_TEMP/game"
+          (umask 077; printf '%s\n' "$KEYS" > "$RUNNER_TEMP/prod.keys")
+          df -h /System/Volumes/Data
+      - name: Build
+        run: |
+          cd "$RUNNER_TEMP/tl"
+          ./scripts/build-ios.sh --nsp-dir "$RUNNER_TEMP/game" --keys "$RUNNER_TEMP/prod.keys" -j 3 --out "$RUNNER_TEMP/FIFA23.ipa" > "$RUNNER_TEMP/build.log" 2>&1 || failed=1
+          grep -E '^\[[0-9:]{8}\] ' "$RUNNER_TEMP/build.log" | grep -vE '\] (base|update):|not a readable container' || true
+          [ -z "${failed:-}" ] || { echo "::error::The build failed; its log is in the private release"; exit 1; }
+      - name: Send the app and log to the private release
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/prod.keys"
+          cd "$RUNNER_TEMP"; files=()
+          for f in FIFA23.ipa build.log; do [ -f "$f" ] && files+=("$f"); done
+          [ ${#files[@]} -gt 0 ] || exit 0
+          gh release create "fifa23-build-$GITHUB_RUN_NUMBER" "${files[@]}" --repo "$RELEASE_REPO" --prerelease \
+            --title "FIFA 23 build $GITHUB_RUN_NUMBER" --notes "For the owner's own use; not for sharing."
