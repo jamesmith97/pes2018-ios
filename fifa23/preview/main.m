@@ -29,6 +29,11 @@ static void done(void) {}
     if (getenv("PREVIEW_PAD")) {
         self.view.backgroundColor = [UIColor colorWithRed:0.18 green:0.45 blue:0.22 alpha:1];
         UIView *pad = dm_gamepad_view(self.view.bounds); [self.view addSubview:pad];
+        NSLog(@"controllers: %lu, view: %@", (unsigned long)GCController.controllers.count, NSStringFromCGRect(pad.bounds));
+        // The simulator may report a controller, which hides the touch buttons
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            for (CALayer *l in pad.layer.sublayers) { NSLog(@"layer hidden: %d", l.hidden); l.hidden = NO; }
+        });
     } else if (!dm_show_launcher((__bridge void *)self, done)) NSLog(@"no launcher");
 }
 @end

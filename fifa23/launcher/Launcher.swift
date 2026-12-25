@@ -173,8 +173,17 @@ private struct ThaiSettingRow: View {
         case "choice":
             let options = s.options ?? []
             if options.count <= 3 { segments(options, name) } else {
-                Picker(name, selection: m.binding(s)) { ForEach(options, id: \.[0]) { Text(title($0)).tag($0[0]) } }
-                    .labelsHidden().tint(Look.text)
+                Menu {
+                    Picker(name, selection: m.binding(s)) { ForEach(options, id: \.[0]) { Text(title($0)).tag($0[0]) } }
+                } label: {
+                    HStack(spacing: 8) {
+                        Text(options.first { $0[0] == value }.map(title) ?? value).lineLimit(1).fixedSize()
+                        Image(systemName: "chevron.up.chevron.down").font(.caption.weight(.semibold))
+                    }
+                    .font(.subheadline.weight(.medium)).foregroundStyle(Look.text)
+                    .padding(.horizontal, 14).frame(minHeight: 36).background(Color.white.opacity(0.16), in: .capsule).contentShape(.capsule)
+                }
+                .buttonStyle(.plain).accessibilityLabel(name)
             }
         case "range":
             let number = Binding<Double>(get: { Double(value) ?? 1 }, set: { m.set(s, String(format: "%.2f", $0)) })
@@ -250,6 +259,7 @@ private struct LauncherView: View {
     @State private var page = Page(rawValue: ProcessInfo.processInfo.environment["DM_LAUNCHER_PAGE"] ?? "") ?? .play
     @StateObject private var resources = ResourceScan()
     @StateObject private var picture = SupportPicture()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var ready: Bool { resources.external ? resources.ready : bundledProblem == nil }
 
@@ -258,6 +268,10 @@ private struct LauncherView: View {
             let phone = g.size.height < 600
             ZStack(alignment: .topLeading) {
                 ball(g.size, phone)
+                    .blur(radius: page == .play ? 0 : phone ? 14 : 22)   // an open page puts the picture out of focus
+                    .brightness(page == .play ? 0 : -0.12)
+                    .scaleEffect(page == .play || reduceMotion ? 1 : 1.05)
+                    .animation(.easeOut(duration: 0.35), value: page)
                 left(phone)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                     .padding(.leading, phone ? 4 : 56).padding(.bottom, phone ? 10 : 48)
@@ -434,7 +448,7 @@ private struct LauncherView: View {
     }
 
     @ViewBuilder private func settings(_ phone: Bool) -> some View {
-        heading("ตั้งค่า", phone)
+        if !phone { heading("ตั้งค่า", phone) }   // on a phone the lit tab right above names the page
         ForEach(groups) { group in
             Text(groupNames[group.id] ?? group.id).font(.subheadline.weight(.medium)).foregroundStyle(Look.dim)
             box(phone) {
@@ -448,7 +462,7 @@ private struct LauncherView: View {
     }
 
     @ViewBuilder private func files(_ phone: Bool) -> some View {
-        heading("ไฟล์เกมของคุณ", phone)
+        if !phone { heading("ไฟล์เกมของคุณ", phone) }
         if resources.external {
             box(phone) {
                 ForEach(ResourceRole.allCases, id: \.self) { role in
@@ -535,7 +549,7 @@ private struct LauncherView: View {
     }
 
     @ViewBuilder private func donate(_ phone: Bool) -> some View {
-        let words = "สนับสนุนผมได้ที่นี่ครับ ขอบคุณครับ ❤️"
+        let words = phone ? "สนับสนุน\nผมได้ที่นี่ครับ\nขอบคุณครับ ❤️" : "สนับสนุนผมได้ที่นี่ครับ ขอบคุณครับ ❤️"
         SwiftUI.Group {
             if phone {
                 HStack(spacing: 18) {
