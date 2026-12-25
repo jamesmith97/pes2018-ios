@@ -48,7 +48,7 @@ static void testEditor(UIView *pad) {
     expect(press(pad, between) == (1 << A | 1 << B), @"between A and B presses both");
     press(pad, [pad posOf:EDIT]);
     expect(press(pad, [pad posOf:B]) == 0, @"while editing, the game is sent nothing");
-    drag(pad, A, -190, -20); drag(pad, L, 90, 40); drag(pad, STICK, 60, -20);
+    drag(pad, A, -260, -20); drag(pad, L, 90, 40); drag(pad, STICK, 60, -20);
     Finger *one = down(pad, [pad posOf:B]), *two = down(pad, CGPointMake(one.at.x, one.at.y - 60));
     CGFloat before = [pad radiusOf:B]; move(pad, two, CGPointMake(one.at.x, one.at.y - 84)); up(pad, two); up(pad, one);
     expect(fabs([pad radiusOf:B] / before - 1.4) < 0.01, @"two fingers size B");

@@ -1,5 +1,5 @@
 diff --git a/dm/ios/Sources/DmGamepad.m b/dm/ios/Sources/DmGamepad.m
-index 9429de0..e638f36 100644
+index 9429de0..054af89 100644
 --- a/dm/ios/Sources/DmGamepad.m
 +++ b/dm/ios/Sources/DmGamepad.m
 @@ -18,6 +18,7 @@
@@ -536,7 +536,7 @@ index 9429de0..e638f36 100644
 +    CGFloat du = u * [self size:I_DPAD];
 +    for (int i = 0; i < 4; i++) setPath(_key[arms[i].b], armPath(self.dpadCenter, self.dpadR, K_ARM_W * du, K_ARM_IN * du, arms[i].angle, 6 * du));
 +    CGPoint sc = self.swapCenter; setPath(_swap, circlePath(sc, [self radiusOf:I_SWAP])); placeLabel(_swapLabel, sc, 12 * u * [self size:I_SWAP]);
-+    CGPoint ec = self.editCenter; setPath(_edit, circlePath(ec, K_SWAP_R * u)); placeLabel(_editLabel, ec, 15 * u);
++    CGPoint ec = self.editCenter; setPath(_edit, circlePath(ec, K_SWAP_R * u)); placeLabel(_editLabel, ec, 22 * u);
      setPath(_ring, circlePath(self.stickHome, [self stickR:0]));
 -    CGFloat k = K_KNOB_R * u; _knob.bounds = CGRectMake(0, 0, 2 * k, 2 * k);
 +    CGFloat k = K_KNOB_R * u * [self size:I_STICK]; _knob.bounds = CGRectMake(0, 0, 2 * k, 2 * k);
