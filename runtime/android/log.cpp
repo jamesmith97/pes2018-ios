@@ -17,6 +17,7 @@
 #endif
 
 #include <cerrno>
+#include <chrono>
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
@@ -27,6 +28,7 @@
 #include <pthread.h>
 #include <string>
 #include <unistd.h>
+#include <vector>
 
 namespace
 {
@@ -36,10 +38,85 @@ namespace
     std::mutex g_lock;
     std::FILE* g_file = nullptr;
     std::FILE* g_fileExt = nullptr;
+    std::string g_path;                    // of g_file
+    size_t g_bytes = 0;                    // in g_file
     std::deque<std::string> g_tail;
     std::string g_status;
 
     constexpr uintmax_t kLauncherOnly = 64 * 1024;   // bytes; the launcher alone writes a few KB
+
+    // A run's log is held to kMostBytes: past it the middle goes, and the start (the settings, the
+    // memory the app was given) and the latest part stay. A player's phone wrote 18.8 GB in a night.
+    constexpr size_t kMostBytes = 8 * 1024 * 1024;
+    constexpr size_t kKeptStart = 256 * 1024;
+    constexpr size_t kKeptEnd = 3 * 1024 * 1024;
+
+    // Cuts the middle out of the file; says what is left. The file is read before it is emptied and
+    // written in place, so this works on a full disk too.
+    size_t CutMiddle(const std::string& path)
+    {
+        std::error_code failed;
+        const uintmax_t size = std::filesystem::file_size(path, failed);
+        if (failed) return 0;
+        if (size <= kKeptStart + kKeptEnd) return size_t(size);
+        std::vector<char> start(kKeptStart), end(kKeptEnd);
+        std::FILE* f = std::fopen(path.c_str(), "rb");
+        if (!f) return size_t(size);
+        start.resize(std::fread(start.data(), 1, start.size(), f));
+        end.resize(fseeko(f, off_t(size - kKeptEnd), SEEK_SET) == 0 ? std::fread(end.data(), 1, end.size(), f) : 0);
+        std::fclose(f);
+        // Whole lines only.
+        while (!start.empty() && start.back() != '\n') start.pop_back();
+        size_t from = 0;
+        while (from < end.size() && end[from] != '\n') from++;
+        from = from < end.size() ? from + 1 : 0;
+        f = std::fopen(path.c_str(), "wb");
+        if (!f) return size_t(size);
+        std::fwrite(start.data(), 1, start.size(), f);
+        std::fprintf(f, "[i] log: %llu KB left out here to keep this file small\n",
+                     (unsigned long long)((size - start.size() - (end.size() - from)) / 1024));
+        std::fwrite(end.data() + from, 1, end.size() - from, f);
+        const off_t left = ftello(f);
+        std::fclose(f);
+        return left > 0 ? size_t(left) : 0;
+    }
+
+    // Holds g_lock.
+    void WriteToFile(const char* text)
+    {
+        if (!g_file) return;
+        std::fputs(text, g_file);
+        std::fputc('\n', g_file);
+        g_bytes += std::strlen(text) + 1;
+        if (g_bytes <= kMostBytes) return;
+        std::fclose(g_file);
+        g_bytes = CutMiddle(g_path);
+        g_file = std::fopen(g_path.c_str(), "a");
+        if (g_file) std::setvbuf(g_file, nullptr, _IOLBF, 0);
+    }
+
+    // The most lines a second of one kind (log.h, Shape). Repeat folds the first hundred and
+    // twenty-eight kinds only; any other could be written thousands of times a second.
+    constexpr uint32_t kLinesASecond = 100;
+
+    bool Flood(const std::string& line, uint32_t& before)
+    {
+        struct Kind { size_t shape; int64_t second; uint32_t lines; };
+        static std::mutex lock;
+        static Kind kinds[256] = {};
+        const size_t shape = std::hash<std::string>{}(pes17log::Shape(line));
+        const int64_t second = std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        std::lock_guard guard(lock);
+        Kind& kind = kinds[shape % 256];
+        before = 0;
+        if (kind.shape != shape || kind.second != second)
+        {
+            if (kind.shape == shape && kind.lines > kLinesASecond) before = kind.lines - kLinesASecond;
+            kind = { shape, second, 0 };
+        }
+        return ++kind.lines > kLinesASecond;
+    }
 
     // pes18.log -> pes18.prev<number>.log
     std::string OlderName(const char* path, const std::string& number)
@@ -84,7 +161,10 @@ void android::OpenLogFile(const char* path)
     if (g_fileExt) { std::fclose(g_fileExt); g_fileExt = nullptr; }
 
     g_file = OpenSingleLog(path);
+    g_path = path;
+    g_bytes = 0;
 
+#ifndef PES17_IOS   // on iOS the logs folder is in the app's documents: a copy would be the same file twice
     const auto& ext = android::GetPaths().external;
     if (!ext.empty())
     {
@@ -95,6 +175,21 @@ void android::OpenLogFile(const char* path)
             g_fileExt = OpenSingleLog(extPath.c_str());
         }
     }
+#endif
+}
+
+void android::TidyLogs(const char* folder, const char* oldCopies)
+{
+    std::error_code ignored;
+    std::vector<std::filesystem::path> big, copies;
+    for (const auto& entry : std::filesystem::directory_iterator(folder, ignored))
+        if (entry.path().extension() == ".log" && entry.file_size(ignored) > kMostBytes) big.push_back(entry.path());
+    for (const auto& entry : std::filesystem::directory_iterator(oldCopies, ignored))
+        if (entry.path().extension() == ".log" && entry.path().filename().string().rfind("pes18.", 0) == 0)
+            copies.push_back(entry.path());
+    // The copies first: on a full phone they are what makes room.
+    for (const auto& path : copies) std::filesystem::remove(path, ignored);
+    for (const auto& path : big) CutMiddle(path.string());
 }
 
 // ---- whatever the runtime prints rather than logs -------------------------
@@ -172,11 +267,7 @@ void android::LogLine(char level, const char* text)
 #endif
 
     std::lock_guard lock(g_lock);
-    if (g_file)
-    {
-        std::fputs(text, g_file);
-        std::fputc('\n', g_file);
-    }
+    WriteToFile(text);
     if (g_fileExt)
     {
         std::fputs(text, g_fileExt);
@@ -228,7 +319,11 @@ namespace pes17log
         // times costs the most to read.
         const char* suffix = Repeat(line);
         if (!suffix) return;
-        android::LogLine(level, (line + suffix).c_str());
+        uint32_t before = 0;
+        if (Flood(line, before)) return;
+        std::string whole = line + suffix;
+        if (before) whole += "  (" + std::to_string(before) + " more like it left out)";
+        android::LogLine(level, whole.c_str());
     }
 }
 

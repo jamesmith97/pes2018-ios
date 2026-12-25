@@ -7099,6 +7099,7 @@ static NSString* PESSizeText(unsigned long long n)
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
     [application setMinimumBackgroundFetchInterval:UIApplicationBackgroundFetchIntervalMinimum];
 #pragma clang diagnostic pop
+    android::TidyLogs(g_logsFolder.c_str(), paths.external.c_str());
     // A game that died in front of the player last time: keep its log before this run overwrites it.
     PESReportsAtLaunch([NSString stringWithUTF8String:g_logsFolder.c_str()]);
     android::OpenLogFile((g_logsFolder + "/pes18.log").c_str());

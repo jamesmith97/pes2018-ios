@@ -80,6 +80,9 @@ namespace android
     // Called by log.h. `level` is 'i', 'w', 'E' or 'k'.
     void LogLine(char level, const char* text);
     void OpenLogFile(const char* path);
+    // Before OpenLogFile: cuts logs of earlier runs down to size, and deletes the copies of the
+    // log that older builds kept in another folder.
+    void TidyLogs(const char* folder, const char* oldCopies);
 
     // Replaces stdout and stderr with a pipe read back into the log. What
     // the runtime prints rather than logs -- the crash handler's backtrace
