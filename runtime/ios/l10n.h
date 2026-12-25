@@ -46,7 +46,7 @@ namespace ios::l10n
         // touch.mm: the edit banner.
         inline constexpr const char* kEditBanner =
             "EDIT · drag to move · tap one, then SIZE − / + (or pinch) · double tap to hide or show · "
-            "STICK = joystick, SKILLS = swipe area";
+            "STICK = joystick, LOCK = it stays there, SKILLS = swipe area";
     }
 
     inline bool Thai()
@@ -81,6 +81,8 @@ namespace ios::l10n
             { "SIZE −", "ขนาด -" },
             { "SIZE +", "ขนาด +" },
             { "STICK", "สติ๊ก" },
+            { "LOCK", "ล็อกสติ๊ก" },
+            { "LOCKED", "ล็อกแล้ว" },
             { "SKILLS", "สกิล" },
             { "SET", "ตั้งเตะ" },
             { "PLAY", "เล่น" },
@@ -139,7 +141,7 @@ namespace ios::l10n
             // ---- the banners and messages ---------------------------------------
             { msg::kEditBanner,
               "แก้ไข · ลากเพื่อย้าย · แตะปุ่มหนึ่งแล้วกด ขนาด - / + (หรือใช้สองนิ้วบีบ) · แตะสองครั้งเพื่อซ่อนหรือแสดง · "
-              "สติ๊ก = จอยสติ๊ก, สกิล = พื้นที่ปัด" },
+              "สติ๊ก = จอยสติ๊ก, ล็อกสติ๊ก = ให้อยู่กับที่, สกิล = พื้นที่ปัด" },
             { msg::kLoading, "กำลังโหลด…" },
             { msg::kThreadFail, "เริ่มเธรดของเกมไม่ได้" },
             { msg::kInstalling, "กำลังติดตั้งจากดิสก์อิมเมจ…" },

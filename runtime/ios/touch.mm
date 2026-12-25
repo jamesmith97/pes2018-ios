@@ -357,7 +357,7 @@ namespace
         double modifiersFrom = 0, faceFrom = 0;
     };
 
-    enum class Action { Press, Tactics, FullPad, Edit, Reset, SetPiece, Finder, Situation, Side, Sequence, Grow, Shrink, StickHome, SkillArea, Slot };
+    enum class Action { Press, Tactics, FullPad, Edit, Reset, SetPiece, Finder, Situation, Side, Sequence, Grow, Shrink, StickHome, StickLock, SkillArea, Slot };
 
     // The layout switch buttons, and where each layout is kept.
     const char* const kSlotLabels[] = { "1", "2", "3" };
@@ -489,7 +489,7 @@ static __weak PESTouchControls* g_controls;   // for +tapStart
     CGPoint _stickOrigin, _stickAt;
     CGFloat _stickRadius;
     CGPoint _stickHome;         // the stick's spot (EDIT moves and sizes it)
-    bool _stickFixed;           // Settings > Fixed joystick: it stays at its spot
+    bool _stickFixed;           // EDIT's LOCK button: it stays at its spot, whatever the thumb does
     CAShapeLayer* _stickBase;
     CAShapeLayer* _stickKnob;
 
@@ -613,6 +613,7 @@ static __weak PESTouchControls* g_controls;   // for +tapStart
     add("SIZE −", Press{}, Action::Shrink, true, true, false, true);
     add("SIZE +", Press{}, Action::Grow, true, true, false, true);
     add("STICK", Press{}, Action::StickHome, true, true, false, true);
+    add("LOCK", Press{}, Action::StickLock, true, true, false, true);   // the stick stays at its spot, or follows the thumb
     add("SKILLS", Press{}, Action::SkillArea, true, true, false, true);   // the skill swipe area's handle
     // Dead balls: SET (Settings > Set piece button hides it), and the side,
     // which follows possession when SET is pressed and can be turned over.
@@ -1014,6 +1015,7 @@ static __weak PESTouchControls* g_controls;   // for +tapStart
     place("RESET", w * 0.5 - smallR * 9.0, top, smallR);
     place("SIZE −", w * 0.5 - smallR * 2.6, top + smallR * 2.8, smallR);
     place("SIZE +", w * 0.5 + smallR * 2.6, top + smallR * 2.8, smallR);
+    place("LOCK", w * 0.5, top + smallR * 2.8, smallR);
     // The layout switch, a row of three small buttons under the top row,
     // clear of SIZE − and SIZE + while editing.
     for (int i = 0; i < 3; i++) place(kSlotLabels[i], w * 0.5 - smallR * (9.0 - 2.0 * i), top + smallR * 2.8, smallR * 0.75);
@@ -1198,6 +1200,7 @@ static __weak PESTouchControls* g_controls;   // for +tapStart
         if (c.word) c.word.opacity = c.defWord.opacity = faint;
     }
     if (Control* c = [self control:"PAD"]) Put(c->text, ios::l10n::Tr(_fullPad ? "GEST" : "PAD"));
+    if (Control* c = [self control:"LOCK"]) Put(c->text, ios::l10n::Tr(_stickFixed ? "LOCKED" : "LOCK"));
     if (Control* c = [self control:"EDIT"]) Put(c->text, ios::l10n::Tr(_editing ? "DONE" : "EDIT"));
     for (Radial* r : { &_shoot, &_through, &_pass })
     {
@@ -1412,7 +1415,8 @@ static __weak PESTouchControls* g_controls;   // for +tapStart
     const bool dead = [self deadLayout];
     for (Control& c : _controls)
     {
-        const bool active = (c.action == Action::Situation && c.code == int(_sit)) || (c.action == Action::Slot && c.code == _slot);
+        const bool active = (c.action == Action::Situation && c.code == int(_sit)) || (c.action == Action::Slot && c.code == _slot) ||
+                            (c.action == Action::StickLock && _stickFixed);
         c.shape.fillColor = c.owner ? Held()
                           : active ? [UIColor colorWithRed:0.95 green:0.7 blue:0.15 alpha:0.8].CGColor
                           : (c.attackIn || c.defendIn) ? [UIColor colorWithRed:0.35 green:0.28 blue:0.05 alpha:0.6].CGColor
@@ -1554,6 +1558,15 @@ static __weak PESTouchControls* g_controls;   // for +tapStart
             }
             return;
         }
+        if (c->action == Action::StickLock)
+        {
+            _stickFixed = !_stickFixed;
+            [NSUserDefaults.standardUserDefaults setBool:_stickFixed forKey:@"stick_fixed"];
+            LOGI("touch: the stick %s", _stickFixed ? "stays at its spot" : "follows the thumb");
+            [self showLayout];
+            [self drawState];
+            return;
+        }
         if (c->action == Action::Reset)
         {
             _placed.clear();
@@ -1652,7 +1665,8 @@ static __weak PESTouchControls* g_controls;   // for +tapStart
                 [self releaseAll];
                 [self setEditing:true];
                 return;
-            case Action::Reset: case Action::Grow: case Action::Shrink: case Action::StickHome: case Action::SkillArea: break;
+            case Action::Reset: case Action::Grow: case Action::Shrink: case Action::StickHome:
+            case Action::StickLock: case Action::SkillArea: break;
             case Action::SetPiece: break;
             case Action::Slot:
                 [self useSlot:c->code];
