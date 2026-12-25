@@ -6,7 +6,7 @@ here=$(cd "$(dirname "$0")" && pwd); src=$1; out=$2; id=com.jpcphone.fifa23.prev
 mkdir -p "$out"; app=$(mktemp -d)/Preview.app; mkdir -p "$app/dm"
 make -s -C "$src/dm/host" game_profile GAME=01001C8016B4E000
 python3 "$here/launcher_json.py" "$src/dm/games/settings.tsv" > "$app/dm/launcher.json"
-cp "$src/dm/ios/Sources/fifa23-ball.webp" "$app/"
+cp "$src/dm/ios/Sources"/fifa23-*.webp "$app/"
 cat > "$app/Info.plist" <<P
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

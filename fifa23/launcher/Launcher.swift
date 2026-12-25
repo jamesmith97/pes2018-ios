@@ -311,7 +311,8 @@ private struct LauncherView: View {
         }
     }
 
-    private static let ballPicture: UIImage? = Bundle.main.path(forResource: "fifa23-ball", ofType: "webp").flatMap(UIImage.init(contentsOfFile:))
+    private static func picture(_ name: String) -> UIImage? { Bundle.main.path(forResource: name, ofType: "webp").flatMap(UIImage.init(contentsOfFile:)) }
+    private static let ballPicture = picture("fifa23-ball"), titlePicture = picture("fifa23-title")
 
     @ViewBuilder private func ball(_ size: CGSize, _ phone: Bool) -> some View {
         if let image = Self.ballPicture {
@@ -327,8 +328,11 @@ private struct LauncherView: View {
 
     private func left(_ phone: Bool) -> some View {
         VStack(alignment: .leading, spacing: phone ? 12 : 22) {
-            Text("FIFA 23").font(.system(size: phone ? 58 : 84, weight: .heavy)).fontWidth(.expanded).lineLimit(1)
-                .accessibilityAddTraits(.isHeader)
+            if let title = Self.titlePicture {
+                Image(uiImage: title).resizable().scaledToFit().frame(width: phone ? 340 : 470)
+                    .shadow(color: Look.navy.opacity(0.45), radius: 14, y: 10)
+                    .accessibilityLabel("FIFA 23 Legacy Edition").accessibilityAddTraits(.isHeader)
+            }
             Text(status).font(.system(size: phone ? 16 : 20)).foregroundStyle(Look.soft)
             Button {
                 if !ready { withAnimation(.easeOut(duration: 0.18)) { page = .files } }

@@ -5,7 +5,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$1"
 # The owner's launcher and picture, and Thai words on the touch buttons
-cp "$here/launcher/Launcher.swift" "$here/launcher/fifa23-ball.webp" dm/ios/Sources/
+cp "$here/launcher/Launcher.swift" "$here"/launcher/fifa23-*.webp dm/ios/Sources/
 git apply "$here/thai-buttons.patch"
 sed -i.bak 's/^        UIStatusBarHidden: true$/&\
         NSPhotoLibraryAddUsageDescription: "บันทึกรูป QR สนับสนุนผู้พัฒนาลงในอัลบั้ม"/' dm/ios/project.yml
