@@ -35,8 +35,7 @@ jobs:
           echo "files: $n"; echo "ready=$ready" >> "$GITHUB_OUTPUT"
   # The launcher and the touch buttons on simulated devices, without game files: pictures to look at
   preview:
-    # Intel, because GitHub has had few free Apple silicon machines since 24 December
-    runs-on: macos-15-intel
+    runs-on: macos-26   # macos-15-intel also builds this, but its simulators take over 15 minutes
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -54,6 +53,7 @@ jobs:
           GAME: 01001C8016B4E000
       - name: Pictures
         if: always()
+        timeout-minutes: 15
         run: bash fifa23/preview/preview.sh "$RUNNER_TEMP/tl" "$RUNNER_TEMP/shots"
       - uses: actions/upload-artifact@v4
         if: always()
