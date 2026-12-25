@@ -19,6 +19,8 @@ namespace vk::bindings
     constexpr uint32_t kConstantBlocks = 5;
     constexpr uint32_t kFloatConstants = 256;
     constexpr uint32_t kFetchSlots = 96;
+    // In the first entry's padding: the last dword of the arena window a vertex fetch may read.
+    constexpr uint32_t kFetchLimitWord = 2;
     // Each block's size, which is the range its descriptor covers.
     constexpr uint32_t kBlockBytes[kConstantBlocks] = {
         kFloatConstants * 16, kFetchSlots * 16, 8 * 4, 32 * 4, kFloatConstants * 16,

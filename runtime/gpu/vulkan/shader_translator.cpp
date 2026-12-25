@@ -1272,6 +1272,22 @@ namespace
 
         Id pointer = m_module.Pointer(StorageClass::Uniform, m_uint);
         Id zero = m_module.ConstantS(0);
+
+        // Kept inside the slot's window here, because nothing else does it on Metal:
+        // MoltenVK reports robustBufferAccess and adds no check, and an iPhone 11's GPU
+        // answers a read of unbacked memory with an address fault that loses the device
+        // (crash reports 30, 54-56). The mask first: a fetch constant's address is 30 bits
+        // of dwords, and a copy of the middle of a buffer may be placed at an offset below
+        // the window's start (renderer_arena.cpp), which only comes back into it modulo that.
+        // Then the window's last dword, which the renderer leaves in the first entry's
+        // unused third word.
+        at = Emit(Op::BitwiseAnd, m_uint, { at, m_module.ConstantU(0x3FFFFFFFu) });
+        Id last = Emit(Op::Load, m_uint,
+                       { Emit(Op::AccessChain, pointer,
+                              { m_fetchConstants, zero, zero,
+                                m_module.ConstantS(int32_t(bindings::kFetchLimitWord)) }) });
+        at = Glsl450(Glsl::UMin, m_uint, { at, last });
+
         Id chain = Emit(Op::AccessChain, pointer, { m_arena, zero, at });
         Id raw = Emit(Op::Load, m_uint, { chain });
 

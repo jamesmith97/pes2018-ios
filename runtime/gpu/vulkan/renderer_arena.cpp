@@ -126,6 +126,18 @@ namespace vk::renderer::detail
         return (uint64_t(lowest) << 32) | highest;
     }
 
+    // Says how often a copy lies closer to its slot's start than the part of the buffer before it
+    // is long, which makes the offset the shader gets wrap. Every read through one was 4 GB past
+    // the arena until the shader took the wrap back, and a fault on an iPhone 11.
+    void NoteStrayFetch(uint32_t offset, uint32_t first, uint32_t stride, uint32_t lowestVertex)
+    {
+        if (offset < 0x80000000u) return;
+        static uint64_t seen = 0;
+        if (const uint64_t n = ++seen; n <= 3 || n % 100000 == 0)
+            LOGI("renderer: a vertex copy starts %u KB before its slot (dword %u, stride %u, vertex %u; time %llu)",
+                 (0u - offset) / 1024, first, stride, lowestVertex, (unsigned long long)n);
+    }
+
     ConstantOffsets WriteConstants(const gpu::RegisterFile& r,
                                    const shader::Translation& program,
                                    const shader::Translation& pixelProgram,
@@ -197,6 +209,11 @@ namespace vk::renderer::detail
                 entry[1] = source[sub * 2 + 1];
             }
         }
+
+        // The last dword a vertex fetch may read (Translator::ReadGuestDword). It lies in the
+        // headroom behind the slot's share, which nothing is ever written to: a fetch that
+        // goes astray reads zero.
+        fetch[bindings::kFetchLimitWord] = g.arenaWindow / 4 - 1;
 
         // A vertex fetch constant holds a physical address. Rather than making all of
         // guest memory addressable by the GPU, the data each fetch names is copied
@@ -331,6 +348,7 @@ namespace vk::renderer::detail
                     if (!found) found = &made[madeCount++];
                     *found = { entry[0] & ~3u, at - first * 4, first, words };
                 }
+                NoteStrayFetch(found->base - g.arenaBase, first, stride, lowestVertex);
                 entry[0] = (found->base - g.arenaBase) | type;   // from the slot's window
             }
         }
