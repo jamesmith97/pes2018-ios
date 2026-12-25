@@ -118,32 +118,28 @@ namespace
         return ++kind.lines > kLinesASecond;
     }
 
-    // pes18.log -> pes18.prev<number>.log
-    std::string OlderName(const char* path, const std::string& number)
+    // pes18.log -> pes18.prev.log
+    std::string OlderName(const char* path)
     {
         std::string name = path;
         const size_t dot = name.rfind('.');
         const size_t slash = name.rfind('/');
-        if (dot != std::string::npos && (slash == std::string::npos || dot > slash)) name.insert(dot, ".prev" + number);
-        else name += ".prev" + number;
+        if (dot != std::string::npos && (slash == std::string::npos || dot > slash)) name.insert(dot, ".prev");
+        else name += ".prev";
         return name;
     }
 
     std::FILE* OpenSingleLog(const char* path)
     {
         if (!path || !*path) return nullptr;
-        // One run per file: the last run is kept as <name>.prev.log, and up to four
-        // older ones that reached the game as <name>.prev2.log to .prev5.log. A run
-        // that never left the launcher writes a few lines and is not worth a place.
-        const std::string prev = OlderName(path, "");
+        // Two files: this run, and the last one that reached the game as <name>.prev.log.
+        // A run that never left the launcher writes a few lines and does not push that one
+        // out, however often the app is opened and closed.
+        const std::string prev = OlderName(path);
         std::error_code ignored;
-        if (std::filesystem::file_size(prev, ignored) > kLauncherOnly && !ignored)
-        {
-            for (int n = 4; n >= 2; n--)
-                std::rename(OlderName(path, std::to_string(n)).c_str(), OlderName(path, std::to_string(n + 1)).c_str());
-            std::rename(prev.c_str(), OlderName(path, "2").c_str());
-        }
-        std::rename(path, prev.c_str());
+        const uintmax_t size = std::filesystem::file_size(path, ignored);
+        if (!ignored && (size > kLauncherOnly || !std::filesystem::exists(prev, ignored)))
+            std::rename(path, prev.c_str());
         std::FILE* f = std::fopen(path, "w");
         if (!f) return nullptr;
         std::setvbuf(f, nullptr, _IOLBF, 0);
@@ -181,6 +177,16 @@ void android::OpenLogFile(const char* path)
 void android::TidyLogs(const char* folder, const char* oldCopies)
 {
     std::error_code ignored;
+    // Older builds kept up to seven logs and the player database in this folder.
+    const std::filesystem::path in = folder;
+    const std::filesystem::path prev = in / "pes18.prev.log", second = in / "pes18.prev2.log";
+    const uintmax_t size = std::filesystem::file_size(prev, ignored);
+    if ((ignored || size <= kLauncherOnly) && std::filesystem::exists(second, ignored))
+        std::filesystem::rename(second, prev, ignored);
+    for (const char* name : { "pes18.prev2.log", "pes18.prev3.log", "pes18.prev4.log", "pes18.prev5.log",
+                              "crash-last.log", "pes18-db.bin" })
+        std::filesystem::remove(in / name, ignored);
+
     std::vector<std::filesystem::path> big, copies;
     for (const auto& entry : std::filesystem::directory_iterator(folder, ignored))
         if (entry.path().extension() == ".log" && entry.file_size(ignored) > kMostBytes) big.push_back(entry.path());

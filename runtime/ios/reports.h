@@ -5,7 +5,7 @@
 // app keeps NSUserDefaults game_session = YES (cleared when it goes to the
 // background or the run ends). If the app starts with it still set, the game
 // died in front of the player (a crash, a kill or a force-quit after a hang):
-// the last log is kept as Logs/crash-last.log before the new run overwrites
+// the last log is kept as Logs/pes18.prev.log before the new run starts
 // pes18.log, and the launcher asks whether to send it.
 #import <UIKit/UIKit.h>
 

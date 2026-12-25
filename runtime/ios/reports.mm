@@ -118,10 +118,8 @@ namespace
     {
         if (!g_logs) return nil;
         if (!android::Started()) {
-            for (NSString* name in @[ @"pes18.prev.log", @"pes18.prev2.log" ]) {
-                NSString* one = [g_logs stringByAppendingPathComponent:name];
-                if ([[NSFileManager.defaultManager attributesOfItemAtPath:one error:nil] fileSize] > 64 * 1024) return one;
-            }
+            NSString* last = [g_logs stringByAppendingPathComponent:@"pes18.prev.log"];
+            if ([[NSFileManager.defaultManager attributesOfItemAtPath:last error:nil] fileSize] > 64 * 1024) return last;
         }
         return [g_logs stringByAppendingPathComponent:@"pes18.log"];
     }
@@ -395,10 +393,12 @@ void PESReportsAtLaunch(NSString* logsFolder)
     if (![ud boolForKey:@"game_session"]) return;
     [ud setBool:NO forKey:@"game_session"];
     NSString* log = [logsFolder stringByAppendingPathComponent:@"pes18.log"];
-    NSString* kept = [logsFolder stringByAppendingPathComponent:@"crash-last.log"];
+    NSString* kept = [logsFolder stringByAppendingPathComponent:@"pes18.prev.log"];
     NSFileManager* fm = NSFileManager.defaultManager;
+    if (![fm fileExistsAtPath:log]) return;
+    // The run before, however short: a game that dies at once writes little.
     [fm removeItemAtPath:kept error:nil];
-    if ([fm copyItemAtPath:log toPath:kept error:nil]) [ud setBool:YES forKey:@"crash_pending"];
+    if ([fm moveItemAtPath:log toPath:kept error:nil]) [ud setBool:YES forKey:@"crash_pending"];
 }
 
 void PESReportsGameRunning(bool running)
@@ -411,7 +411,7 @@ void PESReportsOfferCrash(UIViewController* host, NSString* server)
     NSUserDefaults* ud = NSUserDefaults.standardUserDefaults;
     if (![ud boolForKey:@"crash_pending"] || !server.length || !g_logs) return;
     [ud setBool:NO forKey:@"crash_pending"];
-    NSString* path = [g_logs stringByAppendingPathComponent:@"crash-last.log"];
+    NSString* path = [g_logs stringByAppendingPathComponent:@"pes18.prev.log"];
     UIAlertController* a = [UIAlertController alertControllerWithTitle:PESTr(@"ครั้งก่อนเกมปิดตัวไปกลางคัน")
         message:PESTr(@"ส่ง log ให้ผู้พัฒนาช่วยหาสาเหตุไหมครับ? (ส่งแค่ log ของเกม ไม่มีข้อมูลส่วนตัว)")
         preferredStyle:UIAlertControllerStyleAlert];
