@@ -3995,7 +3995,7 @@ static void PESModsTakeStock(bool atStart)
         button.layer.borderColor = PESCardBorder().CGColor;
         [button setTitle:text forState:UIControlStateNormal]; [button setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
         [button addAction:[UIAction actionWithHandler:^(__kindof UIAction* action) {
-            [page dismissViewControllerAnimated:YES completion:^{ [self startPatchDownload:patch]; }];
+            [page dismissViewControllerAnimated:YES completion:^{ [self choosePatch:patch]; }];
         }] forControlEvents:UIControlEventTouchUpInside];
         [rows addArrangedSubview:button]; [button.heightAnchor constraintGreaterThanOrEqualToConstant:76].active = YES;
     }
@@ -4120,6 +4120,133 @@ static NSURL* PESPatchMirror(NSDictionary* p)
     NSString* text = [p[@"mirror"] isKindOfClass:NSString.class] ? p[@"mirror"] : nil;
     if (![text hasPrefix:@"https://"] || ![p[@"files"] isKindOfClass:NSArray.class]) return nil;
     return [NSURL URLWithString:text];
+}
+
+// ---- the save a patch belongs with ---------------------------------------------------
+// Catalog entry: @"save": @{ @"id", @"name", @"file": @"EDIT00000000", @"url" }, the id being
+// the same save's in saves.json. A data pack renumbers the players, so without its save the
+// faces and the names do not belong together. It goes in after the patch, by itself.
+static NSDictionary* PESPatchSave(NSDictionary* p)
+{
+    NSDictionary* save = [p[@"save"] isKindOfClass:NSDictionary.class] ? p[@"save"] : nil;
+    for (NSString* key in @[@"id", @"name", @"file", @"url"])
+        if (![save[key] isKindOfClass:NSString.class]) return nil;
+    if (![save[@"url"] hasPrefix:@"https://"] || ![save[@"file"] length] || [save[@"file"] containsString:@"/"]) return nil;
+    return save;
+}
+
+// Installed from the store before and still there: it may hold the player's own edits since,
+// so it is left alone.
+static bool PESHasPatchSave(NSDictionary* save)
+{
+    if (![NSUserDefaults.standardUserDefaults boolForKey:[@"installed_patch_" stringByAppendingString:save[@"id"]]]) return false;
+    std::error_code ec;
+    return std::filesystem::exists(std::filesystem::path(g_modsFolder).parent_path() / "saves" /
+                                   [save[@"file"] UTF8String] / "data.bin", ec);
+}
+
+// A patch that is in already, without its save: offers the save alone, not the whole patch again.
+- (void)choosePatch:(NSDictionary*)p
+{
+    NSDictionary* save = PESPatchSave(p);
+    const BOOL installed = [NSUserDefaults.standardUserDefaults boolForKey:[@"installed_patch_" stringByAppendingString:p[@"id"]]];
+    if (!save || !installed || PESHasPatchSave(save) || g_started.load()) { [self startPatchDownload:p]; return; }
+    UIAlertController* a = [UIAlertController alertControllerWithTitle:p[@"name"]
+        message:PESTr(@"ลงแพทช์นี้แล้ว แต่ยังไม่ได้ลงเซฟที่ใช้คู่กัน หน้ากับชื่อนักเตะอาจไม่ตรงกัน")
+        preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:PESTr(@"ลงเฉพาะเซฟ") style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction*) { [self installSaveOfPatch:p]; }]];
+    [a addAction:[UIAlertAction actionWithTitle:PESTr(@"โหลดแพทช์ใหม่ทั้งชุด") style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction*) { [self startPatchDownload:p]; }]];
+    [a addAction:[UIAlertAction actionWithTitle:PESTr(@"ยกเลิก") style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+
+- (void)patchInstalled:(NSDictionary*)p
+{
+    NSDictionary* save = PESPatchSave(p);
+    if (save && !PESHasPatchSave(save) && !g_started.load()) { [self installSaveOfPatch:p]; return; }
+    NSString* text = PESTr(@"เปิดเกมได้เลย ถ้าเกมเปิดอยู่ให้ปิดแล้วเปิดใหม่");
+    if (save && !PESHasPatchSave(save))
+        text = [text stringByAppendingFormat:PESTr(@"\n\nยังไม่ได้ลง %@ เพราะเกมเปิดอยู่ ปิดเกมแล้วลงได้ที่เมนูเซฟ"), save[@"name"]];
+    [self patchAlert:PESTr(@"ติดตั้งแพทช์เสร็จแล้ว ✓") message:text];
+}
+
+// The patch is in by now, so whatever happens here never undoes it.
+- (void)installSaveOfPatch:(NSDictionary*)p
+{
+    NSDictionary* save = PESPatchSave(p);
+    if (!save) return;
+    const std::filesystem::path ext = std::filesystem::path(g_modsFolder).parent_path();
+    const std::filesystem::path inbox = ext / "SaveInbox", saves = ext / "saves";
+    std::error_code dirError;
+    std::filesystem::create_directories(inbox, dirError);
+    std::filesystem::create_directories(saves, dirError);
+    const std::string name = [save[@"file"] UTF8String];
+    const std::string modsS = g_modsFolder;
+    NSURL* url = [NSURL URLWithString:save[@"url"]];
+
+    auto cancel = std::make_shared<std::atomic<bool>>(false);
+    UIAlertController* prog = [UIAlertController
+        alertControllerWithTitle:[NSString stringWithFormat:PESTr(@"กำลังลงเซฟให้อัตโนมัติ\n%@"), save[@"name"]]
+        message:PESTr(@"เริ่มดาวน์โหลด…") preferredStyle:UIAlertControllerStyleAlert];
+    [prog addAction:[UIAlertAction actionWithTitle:PESTr(@"ข้าม") style:UIAlertActionStyleCancel
+        handler:^(UIAlertAction*) { cancel->store(true); }]];
+    [self presentViewController:prog animated:YES completion:nil];
+
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        // Outside SaveInbox until it is whole: the import takes everything in there.
+        const std::string part = (std::filesystem::path(NSTemporaryDirectory().UTF8String) /
+                                  (std::string(NSUUID.UUID.UUIDString.UTF8String) + ".part")).string();
+        const std::filesystem::path target = saves / name / "data.bin";
+        std::string why, report;
+        std::error_code ec;
+        bool ok = url && ios::remote::DownloadToFile(url, @{}, [NSString stringWithUTF8String:part.c_str()], cancel.get(),
+            ^(uint64_t got, uint64_t total) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (total) prog.message = [NSString stringWithFormat:@"%.0f%%", 100.0 * double(got) / double(total)];
+                });
+            }, why);
+        const bool skipped = cancel->load();
+        const bool hadSave = std::filesystem::exists(target, ec);
+        if (ok && !skipped) {
+            std::filesystem::remove(inbox / name, ec);
+            std::filesystem::rename(part, inbox / name, ec);
+            ok = !ec;
+            if (ec) why = ec.message();
+            if (ok) {
+                install::PatchFolders folders{ inbox.string(), modsS, saves.string() };
+                ok = install::ImportPatches(folders, report) > 0 && std::filesystem::exists(target, ec);
+                if (!ok) why = "the import did not take it";
+            }
+        }
+        std::filesystem::remove(part, ec);
+        LOGI("patch-store: save %s: %s %s\n%s", name.c_str(), skipped ? "skipped" : ok ? "installed" : "failed",
+             why.c_str(), report.c_str());
+        dispatch_async(dispatch_get_main_queue(), ^{
+            void (^finish)(void) = ^{
+                if (ok && !skipped) {
+                    [NSUserDefaults.standardUserDefaults setBool:YES
+                        forKey:[@"installed_patch_" stringByAppendingString:save[@"id"]]];
+                    NSString* text = PESTr(@"แพทช์และเซฟพร้อมเล่นแล้ว\n\nถ้าเล่น Master League หรือ Become a Legend ค้างไว้ ให้เริ่มใหม่ หน้ากับชื่อนักเตะถึงจะตรงกัน");
+                    if (hadSave) text = [text stringByAppendingString:PESTr(@"\n\nข้อมูลทีมที่แก้ไว้เดิม เก็บเป็น .bak ในโฟลเดอร์ saves")];
+                    [self patchAlert:PESTr(@"ติดตั้งแพทช์และเซฟแล้ว ✓") message:text];
+                    return;
+                }
+                UIAlertController* a = [UIAlertController
+                    alertControllerWithTitle:PESTr(@"ลงแพทช์แล้ว แต่ยังไม่ได้ลงเซฟ")
+                    message:[NSString stringWithFormat:PESTr(@"ถ้าไม่ลง %@ หน้ากับชื่อนักเตะอาจไม่ตรงกัน ลงทีหลังได้ที่เมนูเซฟ"), save[@"name"]]
+                    preferredStyle:UIAlertControllerStyleAlert];
+                [a addAction:[UIAlertAction actionWithTitle:PESTr(@"ลองใหม่") style:UIAlertActionStyleDefault
+                    handler:^(UIAlertAction*) { [self installSaveOfPatch:p]; }]];
+                [a addAction:[UIAlertAction actionWithTitle:PESTr(@"ภายหลัง") style:UIAlertActionStyleCancel handler:nil]];
+                [self presentViewController:a animated:YES completion:nil];
+            };
+            // Its own button has closed the alert when the player skipped.
+            if (!prog.presentingViewController) finish();
+            else [prog dismissViewControllerAnimated:YES completion:finish];
+        });
+    });
 }
 
 - (void)patchFailed:(NSDictionary*)p message:(NSString*)message
@@ -4615,8 +4742,7 @@ static NSURL* PESPatchMirror(NSDictionary* p)
                 if (imported > 0) {
                     [NSUserDefaults.standardUserDefaults setBool:YES
                         forKey:[@"installed_patch_" stringByAppendingString:pid]];
-                    [self patchAlert:PESTr(@"ติดตั้งแพทช์เสร็จแล้ว ✓")
-                        message:PESTr(@"เปิดเกมได้เลย ถ้าเกมเปิดอยู่ให้ปิดแล้วเปิดใหม่")];
+                    [self patchInstalled:p];
                 } else {
                     [self patchAlert:PESTr(@"ติดตั้งไม่สำเร็จ")
                         message:PESTr(@"ไฟล์ที่ดาวน์โหลดมาไม่ใช่แพทช์ที่นำเข้าได้ (ลองใหม่อีกครั้ง)")];
