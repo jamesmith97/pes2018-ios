@@ -54,6 +54,10 @@ print(next(t["identifier"] for n in names for t in reversed(types) if t["name"].
   shot "$dev" $kind-donate SIMCTL_CHILD_DM_LAUNCHER_PAGE=donate
   shot "$dev" $kind-about SIMCTL_CHILD_DM_LAUNCHER_PAGE=about
   shot "$dev" $kind-buttons SIMCTL_CHILD_PREVIEW_PAD=1
+  shot "$dev" $kind-moved SIMCTL_CHILD_PREVIEW_PAD=1 SIMCTL_CHILD_PREVIEW_EDIT=1
+  shot "$dev" $kind-edit SIMCTL_CHILD_PREVIEW_PAD=1 SIMCTL_CHILD_PREVIEW_EDIT=1 SIMCTL_CHILD_PREVIEW_STAY=1
   xcrun simctl shutdown "$dev"
 done
 ls "$out"
+grep -h "PASS:\|FAIL:" "$out"/*.log || true
+! grep -q "FAIL:" "$out"/*.log
