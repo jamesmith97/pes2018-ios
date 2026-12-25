@@ -1,8 +1,8 @@
 {
-  "latest_build": 153,
+  "latest_build": 154,
   "version": "1.0.0",
-  "notes": "• หน้าตาใหม่สไตล์ iOS 27 ปุ่มและการ์ดเป็นกระจกใส (iOS 26 ขึ้นไป)\n• ปุ่มแจ้งบัคแบบใหม่ เขียนข้อความและแนบรูปได้ 3 รูป ส่งถึงผู้พัฒนาทันที\n• แก้ภาพบางส่วนหายในเครื่องแรมน้อย\n• โหลดแพทช์ 26/27 ได้แม้เน็ตบล็อก GitHub ผ่านลิงก์สำรอง",
-  "url": "https://gofile.io/d/5GWPiNeM",
+  "notes": "• แก้ไฟล์ log ใหญ่จนกินพื้นที่เครื่อง\n• หน้าตาใหม่สไตล์ iOS 27 ปุ่มและการ์ดเป็นกระจกใส (iOS 26 ขึ้นไป)\n• ปุ่มแจ้งบัคแบบใหม่ เขียนข้อความและแนบรูปได้ 3 รูป ส่งถึงผู้พัฒนาทันที\n• แก้ภาพบางส่วนหายในเครื่องแรมน้อย\n• โหลดแพทช์ 26/27 ได้แม้เน็ตบล็อก GitHub ผ่านลิงก์สำรอง",
+  "url": "https://gofile.io/d/e3ZHkHui",
   "stats_url": "https://pes18-stats.nanthawatcharoenpon-nc.workers.dev",
   "contact_url": "https://www.facebook.com/share/1QceqqpiMt/",
   "donate_qr_url": "https://github.com/jamesmith97/pes2018-ios/releases/download/Patch-thai/donate-qr.jpg",
