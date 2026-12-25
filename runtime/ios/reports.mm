@@ -2,6 +2,7 @@
 #import "reports.h"
 #import "chat.h"
 #import "lang.h"
+#import "glass.h"
 #import "license.h"
 #include "../android/android.h"
 #include <sys/utsname.h>
@@ -50,7 +51,7 @@ namespace
         return text;
     }
 
-    UIColor* Lime() { return [UIColor colorWithRed:0.776 green:1.0 blue:0.239 alpha:1]; }
+    UIColor* Lime() { return PESAccent(); }
 
     void Tell(UIViewController* host, NSString* title, NSString* message)
     {
@@ -162,28 +163,32 @@ static const NSUInteger kNote = 2000;   // the worker keeps this many characters
 - (void)viewDidLoad
 {
     [super viewDidLoad];
-    self.view.backgroundColor = [UIColor colorWithWhite:0 alpha:0.7];
+    self.view.backgroundColor = [UIColor colorWithWhite:0 alpha:0.45];
 
     UIView* card = [UIView new];
     card.translatesAutoresizingMaskIntoConstraints = NO;
-    card.backgroundColor = [UIColor colorWithRed:0.07 green:0.09 blue:0.08 alpha:0.97];
-    card.layer.cornerRadius = 18;
-    card.layer.borderWidth = 1;
-    card.layer.borderColor = [Lime() colorWithAlphaComponent:0.4].CGColor;
+    card.layer.cornerRadius = 28;
+    PESGlassCard(card);
     [self.view addSubview:card];
 
     UILabel* title = [UILabel new];
     title.translatesAutoresizingMaskIntoConstraints = NO;
-    title.text = PESTr(@"🐞  แจ้งบัค");
+    title.text = PESPlain(PESTr(@"🐞  แจ้งบัค"));
     title.textColor = UIColor.whiteColor;
-    title.font = [UIFont systemFontOfSize:17 weight:UIFontWeightBold];
+    title.font = [UIFont systemFontOfSize:18 weight:UIFontWeightBold];
     [card addSubview:title];
+    UIImageView* bug = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"ladybug"]];
+    bug.translatesAutoresizingMaskIntoConstraints = NO;
+    bug.tintColor = Lime();
+    bug.contentMode = UIViewContentModeScaleAspectFit;
+    [card addSubview:bug];
 
     _close = [UIButton buttonWithType:UIButtonTypeSystem];
     _close.translatesAutoresizingMaskIntoConstraints = NO;
-    [_close setTitle:@"✕" forState:UIControlStateNormal];
-    [_close setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-    _close.titleLabel.font = [UIFont systemFontOfSize:20 weight:UIFontWeightSemibold];
+    PESSymbol(_close, @"xmark", UIColor.whiteColor);
+    PESSymbolSize(_close, 14);
+    _close.backgroundColor = [UIColor colorWithWhite:1 alpha:0.13];
+    _close.layer.cornerRadius = 18;
     _close.accessibilityLabel = PESTr(@"ปิด");
     [_close addTarget:self action:@selector(closeTapped) forControlEvents:UIControlEventTouchUpInside];
     [card addSubview:_close];
@@ -195,7 +200,8 @@ static const NSUInteger kNote = 2000;   // the worker keeps this many characters
     _text.tintColor = Lime();
     _text.font = [UIFont systemFontOfSize:15];
     _text.keyboardAppearance = UIKeyboardAppearanceDark;
-    _text.layer.cornerRadius = 10;
+    _text.layer.cornerRadius = 18;
+    _text.textContainerInset = UIEdgeInsetsMake(11, 10, 11, 10);
     _text.delegate = self;
     [card addSubview:_text];
 
@@ -224,13 +230,10 @@ static const NSUInteger kNote = 2000;   // the worker keeps this many characters
     for (NSUInteger i = 0; i < kPictures; ++i) {
         UIButton* tile = [UIButton buttonWithType:UIButtonTypeCustom];
         tile.tag = (NSInteger)i;
-        tile.titleLabel.font = [UIFont systemFontOfSize:20 weight:UIFontWeightBold];
         tile.imageView.contentMode = UIViewContentModeScaleAspectFill;
-        tile.contentHorizontalAlignment = UIControlContentHorizontalAlignmentFill;
-        tile.contentVerticalAlignment = UIControlContentVerticalAlignmentFill;
-        tile.titleLabel.textAlignment = NSTextAlignmentCenter;
         tile.backgroundColor = [UIColor colorWithWhite:1 alpha:0.08];
-        tile.layer.cornerRadius = 10;
+        tile.layer.cornerRadius = 16;
+        tile.tintColor = Lime();
         tile.clipsToBounds = YES;
         [tile.widthAnchor constraintEqualToConstant:64].active = YES;
         [tile.heightAnchor constraintEqualToConstant:52].active = YES;
@@ -243,10 +246,10 @@ static const NSUInteger kNote = 2000;   // the worker keeps this many characters
     _send = [UIButton buttonWithType:UIButtonTypeSystem];
     _send.translatesAutoresizingMaskIntoConstraints = NO;
     [_send setTitle:PESTr(@"ส่ง") forState:UIControlStateNormal];
-    [_send setTitleColor:UIColor.blackColor forState:UIControlStateNormal];
+    [_send setTitleColor:PESInk() forState:UIControlStateNormal];
     _send.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightBold];
     _send.backgroundColor = Lime();
-    _send.layer.cornerRadius = 12;
+    _send.layer.cornerRadius = 23;
     [_send addTarget:self action:@selector(sendTapped) forControlEvents:UIControlEventTouchUpInside];
     [card addSubview:_send];
 
@@ -264,26 +267,30 @@ static const NSUInteger kNote = 2000;   // the worker keeps this many characters
         [card.topAnchor constraintGreaterThanOrEqualToAnchor:safe.topAnchor constant:8],
         [card.bottomAnchor constraintLessThanOrEqualToAnchor:safe.bottomAnchor constant:-8],
         [card.bottomAnchor constraintLessThanOrEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor constant:-8],
-        [title.topAnchor constraintEqualToAnchor:card.topAnchor constant:10],
-        [title.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16],
+        [title.topAnchor constraintEqualToAnchor:card.topAnchor constant:16],
+        [bug.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:22],
+        [bug.centerYAnchor constraintEqualToAnchor:title.centerYAnchor],
+        [bug.widthAnchor constraintEqualToConstant:20],
+        [bug.heightAnchor constraintEqualToConstant:20],
+        [title.leadingAnchor constraintEqualToAnchor:bug.trailingAnchor constant:9],
         [_close.centerYAnchor constraintEqualToAnchor:title.centerYAnchor],
-        [_close.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-6],
-        [_close.widthAnchor constraintEqualToConstant:44],
-        [_close.heightAnchor constraintEqualToConstant:40],
-        [_text.topAnchor constraintEqualToAnchor:title.bottomAnchor constant:8],
-        [_text.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:14],
-        [_text.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-14],
-        [_hint.topAnchor constraintEqualToAnchor:_text.topAnchor constant:8],
-        [_hint.leadingAnchor constraintEqualToAnchor:_text.leadingAnchor constant:6],
-        [_hint.trailingAnchor constraintLessThanOrEqualToAnchor:_text.trailingAnchor constant:-6],
+        [_close.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-18],
+        [_close.widthAnchor constraintEqualToConstant:36],
+        [_close.heightAnchor constraintEqualToConstant:36],
+        [_text.topAnchor constraintEqualToAnchor:title.bottomAnchor constant:13],
+        [_text.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:18],
+        [_text.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-18],
+        [_hint.topAnchor constraintEqualToAnchor:_text.topAnchor constant:11],
+        [_hint.leadingAnchor constraintEqualToAnchor:_text.leadingAnchor constant:15],
+        [_hint.trailingAnchor constraintLessThanOrEqualToAnchor:_text.trailingAnchor constant:-15],
         [_note.topAnchor constraintEqualToAnchor:_text.bottomAnchor constant:4],
-        [_note.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16],
-        [_note.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16],
+        [_note.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:22],
+        [_note.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-22],
         [_note.heightAnchor constraintEqualToConstant:16],
         [row.topAnchor constraintEqualToAnchor:_note.bottomAnchor constant:6],
-        [row.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:14],
-        [row.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-12],
-        [_send.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-14],
+        [row.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:18],
+        [row.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-16],
+        [_send.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-18],
         [_send.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
         [_send.widthAnchor constraintEqualToConstant:120],
         [_send.heightAnchor constraintEqualToConstant:46],
@@ -306,8 +313,11 @@ static const NSUInteger kNote = 2000;   // the worker keeps this many characters
         const BOOL filled = i < self->_pictures.count;
         tile.hidden = i > self->_pictures.count;
         tile.enabled = !self->_sending;
-        [tile setImage:filled ? self->_pictures[i] : nil forState:UIControlStateNormal];
-        [tile setTitle:filled ? nil : @"＋📷" forState:UIControlStateNormal];
+        // A picture fills its tile; the symbol of an empty one stays in the middle.
+        [tile setImage:filled ? self->_pictures[i] : [UIImage systemImageNamed:@"photo.badge.plus"] forState:UIControlStateNormal];
+        tile.imageView.contentMode = filled ? UIViewContentModeScaleAspectFill : UIViewContentModeCenter;
+        tile.contentHorizontalAlignment = filled ? UIControlContentHorizontalAlignmentFill : UIControlContentHorizontalAlignmentCenter;
+        tile.contentVerticalAlignment = filled ? UIControlContentVerticalAlignmentFill : UIControlContentVerticalAlignmentCenter;
         tile.accessibilityLabel = filled ? PESTr(@"เอารูปออก") : PESTr(@"เพิ่มรูป");
     }];
     NSString* text = [_text.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];

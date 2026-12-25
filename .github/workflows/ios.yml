@@ -100,6 +100,11 @@ jobs:
           HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
           HOMEBREW_NO_ANALYTICS: "1"
         run: |
+          # The launcher's Liquid Glass needs the iOS 26 SDK. Chosen before the
+          # clean-up below, which keeps only the selected Xcode.
+          for v in 26.2 26.3 26.1.1 26.0.1; do
+            if [ -d "/Applications/Xcode_$v.app" ]; then sudo xcode-select -s "/Applications/Xcode_$v.app"; break; fi
+          done
           df -h / | tail -1
           free_gb=$(df -g / | awk 'NR==2 {print $4}')
           if [ "${free_gb:-0}" -lt 40 ]; then
@@ -211,7 +216,10 @@ jobs:
           RELEASE_REPO: ${{ secrets.RELEASE_REPO }}
           KEY_FILES: ${{ hashFiles('config/PES.toml', 'config/pes_switch_tables.toml', 'config/pes_switch_extra.toml', 'tools/xexdump.py', 'tools/trim_switch_tables.py', 'tools/fix_switch_regs.py', 'tools/find_missed_switches.py', 'tools/find_helpers.py', 'tools/fixbounds.py', 'tools/fix_ladders.py', 'tools/genshared.py', 'tools/gen_kernel_stubs.py', 'tools/title.py', 'tools/tomlblock.py', 'third_party/XenonRecomp/**', 'build.sh', 'CMakeLists.txt', 'cmake/ios.cmake', 'runtime/mmio_hook.h', 'runtime/guest_memory.h') }}
         run: |
-          xcode=$(xcodebuild -version | tr -d ' \n')
+          # The stored game code was compiled with Xcode 16.4 and links with a
+          # newer one just as well, so the key keeps that name; change it only to
+          # have the game compiled again.
+          xcode=Xcode16.4Buildversion16F6
           # The compiled game code depends on which kernel imports the runtime
           # implements (tools/gen_kernel_stubs.py stubs the rest), not on how:
           # key on the list of PPC_FUNC(__imp__...) names so editing an import's

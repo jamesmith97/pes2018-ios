@@ -1,10 +1,11 @@
 // The support QR sheet (donate.h).
 #import "donate.h"
 #import "lang.h"
+#import "glass.h"
 
 namespace
 {
-    UIColor* Lime() { return [UIColor colorWithRed:0.776 green:1.0 blue:0.239 alpha:1]; }
+    UIColor* Lime() { return PESAccent(); }
     NSURL* CacheFile()
     {
         NSURL* dir = [NSFileManager.defaultManager URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject;
@@ -33,14 +34,12 @@ namespace
 - (void)viewDidLoad
 {
     [super viewDidLoad];
-    self.view.backgroundColor = [UIColor colorWithWhite:0 alpha:0.7];
+    self.view.backgroundColor = [UIColor colorWithWhite:0 alpha:0.45];
 
     UIView* card = [UIView new];
     card.translatesAutoresizingMaskIntoConstraints = NO;
-    card.backgroundColor = [UIColor colorWithRed:0.07 green:0.09 blue:0.08 alpha:0.97];
-    card.layer.cornerRadius = 18;
-    card.layer.borderWidth = 1;
-    card.layer.borderColor = [Lime() colorWithAlphaComponent:0.4].CGColor;
+    card.layer.cornerRadius = 28;
+    PESGlassCard(card);
     [self.view addSubview:card];
 
     UILabel* title = [UILabel new];
@@ -57,7 +56,7 @@ namespace
     _image.translatesAutoresizingMaskIntoConstraints = NO;
     _image.contentMode = UIViewContentModeScaleAspectFit;
     _image.backgroundColor = UIColor.whiteColor;
-    _image.layer.cornerRadius = 10;
+    _image.layer.cornerRadius = 16;
     _image.clipsToBounds = YES;
     [card addSubview:_image];
 
@@ -73,10 +72,10 @@ namespace
     _save = [UIButton buttonWithType:UIButtonTypeSystem];
     _save.translatesAutoresizingMaskIntoConstraints = NO;
     [_save setTitle:PESTr(@"บันทึกรูป") forState:UIControlStateNormal];
-    [_save setTitleColor:UIColor.blackColor forState:UIControlStateNormal];
+    [_save setTitleColor:PESInk() forState:UIControlStateNormal];
     _save.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightBold];
     _save.backgroundColor = Lime();
-    _save.layer.cornerRadius = 10;
+    _save.layer.cornerRadius = 20;
     _save.enabled = NO;
     [_save addTarget:self action:@selector(saveTapped) forControlEvents:UIControlEventTouchUpInside];
     [card addSubview:_save];
@@ -87,7 +86,7 @@ namespace
     [close setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
     close.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
     close.backgroundColor = [UIColor colorWithWhite:1 alpha:0.1];
-    close.layer.cornerRadius = 10;
+    close.layer.cornerRadius = 20;
     [close addTarget:self action:@selector(closeTapped) forControlEvents:UIControlEventTouchUpInside];
     [card addSubview:close];
 

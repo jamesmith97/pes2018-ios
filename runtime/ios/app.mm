@@ -45,6 +45,7 @@
 #import "cloudsave.h"
 #import "donate.h"
 #import "updater.h"
+#import "glass.h"
 
 #include <filesystem>
 #include <pthread.h>
@@ -892,22 +893,22 @@ void android::ui::ShowKeyboard(const std::string& title, const std::string& desc
 }
 
 // ---- the view the game draws into ---------------------------------------------
-// The PES 2018 launcher accent colour (#C6FF3D).
-static UIColor* PESLime() { return [UIColor colorWithRed:0.776 green:1.0 blue:0.239 alpha:1]; }
-// One theme for every page: the launcher's night pitch, glass cards, lime accents.
-static UIColor* PESThemeBG() { return [UIColor colorWithRed:0.030 green:0.070 blue:0.052 alpha:1]; }
-static UIColor* PESCardBG() { return [UIColor colorWithWhite:1 alpha:0.07]; }
+// The accent colour, champagne gold (glass.h). The name is from the time it was lime.
+static UIColor* PESLime() { return PESAccent(); }
+static UIColor* PESThemeBG() { return [UIColor colorWithRed:0.030 green:0.055 blue:0.060 alpha:1]; }
+static UIColor* PESCardBG() { return [UIColor colorWithWhite:1 alpha:0.09]; }
 // The Christmas launcher (snow, bulbs, red PLAY) until 4 January 2027 00:00 in
 // Bangkok; after that the usual one comes back without a new build. Counted in
 // seconds since 1970, so the phone's calendar (Buddhist or not) does not matter.
 static UIColor* PESChristmasRed() { return [UIColor colorWithRed:0.80 green:0.13 blue:0.15 alpha:1]; }
 static BOOL PESChristmas() { return NSDate.date.timeIntervalSince1970 < 1798995600.0; }
-static UIColor* PESCardBorder() { return [PESLime() colorWithAlphaComponent:0.40]; }
+static UIColor* PESCardBorder() { return [UIColor colorWithWhite:1 alpha:0.15]; }
 static void PESStyleClose(UIButton* b)
 {
-    b.backgroundColor = [UIColor colorWithWhite:1 alpha:0.10];
-    b.layer.borderWidth = 1; b.layer.borderColor = [PESLime() colorWithAlphaComponent:0.55].CGColor;
     [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    b.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+    b.layer.cornerRadius = 100;   // a capsule: the glass keeps to half its height
+    PESGlass(b, nil);
 }
 
 @interface PESGameView : UIView
@@ -1876,7 +1877,14 @@ static NSString* PESOnlineAccount()
 - (void)viewDidLoad
 {
     [super viewDidLoad];
-    self.view.backgroundColor = [UIColor colorWithRed:0.04 green:0.06 blue:0.05 alpha:0.97];
+    self.view.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    self.view.tintColor = PESLime();
+    self.view.backgroundColor = UIColor.clearColor;
+    UIVisualEffectView* back = [[UIVisualEffectView alloc]
+        initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterialDark]];   // the launcher, out of focus
+    back.frame = self.view.bounds;
+    back.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [self.view addSubview:back];
     self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     UILabel* title = [UILabel new];
     title.text = PESTr(@"🏆 อันดับออนไลน์");
@@ -1960,8 +1968,8 @@ static NSString* PESOnlineAccount()
     row.spacing = 10;
     row.layoutMargins = UIEdgeInsetsMake(6, 10, 6, 10);
     row.layoutMarginsRelativeArrangement = YES;
-    row.backgroundColor = header ? UIColor.clearColor : [UIColor colorWithWhite:1 alpha:0.06];
-    row.layer.cornerRadius = 8;
+    row.backgroundColor = header ? UIColor.clearColor : [UIColor colorWithWhite:1 alpha:0.08];
+    row.layer.cornerRadius = 12;
     [_rows addArrangedSubview:row];
 }
 
@@ -2122,7 +2130,7 @@ static NSString* PESOnlineAccount()
     UILabel* _playersLabel;    // how many devices have opened the app
     NSString* _statsURL;       // updates.json "stats_url" (a Cloudflare Worker)
     NSTimer* _presenceTimer;   // POST /ping every minute while the app is open (chat's online count)
-    UILabel* _contactHint;     // "ติดต่อสอบถาม 👇" above the credit; both open contact_url
+    UILabel* _contactHint;     // "ติดต่อสอบถาม ›" after the credit; both open contact_url
     UIButton* _donateButton;   // "สนับสนุนผมได้ที่นี่ครับ": the owner's QR (donate_qr_url, donate.mm)
     UIButton* _modsButton;
     bool _playRequested;
@@ -2160,6 +2168,7 @@ static NSString* PESOnlineAccount()
     NSTimeInterval _launcherMusicAt; // where the song was stopped, to go on from there
     UIButton* _musicButton;          // plays / stops that song, beside PLAY
     UIView* _snow;                   // the Christmas snowfall, behind everything on the launcher
+    CFTimeInterval _transferSeen;    // when an install last told how far it is
     bool _ballShown;        // last tick's ball visibility, to bring to front only on change
     bool _wasRepairing;     // last tick's patch-unpack state, to resume start when it ends
     UIButton* _updateButton;      // manual "check for update" button on the launcher
@@ -2301,9 +2310,7 @@ static NSString* PESOnlineAccount()
         [_launcher addSubview:_poster];
     }
 
-    _posterShade = [[UIView alloc] initWithFrame:_launcher.bounds];
-    _posterShade.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    _posterShade.backgroundColor = [UIColor colorWithWhite:0 alpha:0.0];   // the night-pitch artwork carries its own vignette
+    _posterShade = PESShade();
     [_launcher addSubview:_posterShade];
     if (PESChristmas()) [self addSnow];
 
@@ -2325,20 +2332,14 @@ static NSString* PESOnlineAccount()
 
     UILabel* subtitle = [[UILabel alloc] initWithFrame:CGRectZero];
     subtitle.text = PESTr(@"Xbox 360 · iOS Native Port · ภาษาไทย");
-    subtitle.textColor = [UIColor colorWithRed:0.80 green:0.93 blue:0.86 alpha:0.85];
+    subtitle.textColor = [UIColor colorWithWhite:1 alpha:0.75];
     subtitle.font = [UIFont systemFontOfSize:12 weight:UIFontWeightBold];
     subtitle.tag = 1702;
     [_launcher addSubview:subtitle];
 
-    // The lime accent bar under the title.
-    UIView* accent = [[UIView alloc] initWithFrame:CGRectZero];
-    accent.backgroundColor = PESChristmas() ? PESChristmasRed() : PESLime();
-    accent.tag = 1704;
-    [_launcher addSubview:accent];
-
     UILabel* version = [[UILabel alloc] initWithFrame:CGRectZero];
     version.text = @"PES2018 Launcher v1.0.0 (Thai) · iOS";
-    version.textColor = [UIColor colorWithRed:0.60 green:0.68 blue:0.73 alpha:1];
+    version.textColor = [UIColor colorWithWhite:1 alpha:0.6];
     version.font = [UIFont systemFontOfSize:11 weight:UIFontWeightSemibold];
     version.textAlignment = NSTextAlignmentLeft;
     version.tag = 1703;
@@ -2354,11 +2355,12 @@ static NSString* PESOnlineAccount()
     [credit addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(contactTapped)]];
     [_launcher addSubview:credit];
 
-    // Points back at the credit: tapping either opens the owner's page (contact_url
+    // Right after the credit: tapping either opens the owner's page (contact_url
     // in store/updates.json, cached so it works offline). Hidden until a link is known.
     _contactHint = [UILabel new];
-    _contactHint.text = PESTr(@"ติดต่อสอบถาม 👇");
-    _contactHint.textColor = [UIColor colorWithWhite:1.0 alpha:0.75];
+    _contactHint.text = [@"·  " stringByAppendingString:
+        [PESTr(@"ติดต่อสอบถาม 👇") stringByReplacingOccurrencesOfString:@"👇" withString:@"›"]];
+    _contactHint.textColor = PESLime();
     _contactHint.userInteractionEnabled = YES;
     [_contactHint addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(contactTapped)]];
     _contactHint.hidden = ![self contactURL];
@@ -2367,9 +2369,7 @@ static NSString* PESOnlineAccount()
     _donateButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [_donateButton setTitle:PESTr(@"สนับสนุนผมได้ที่นี่ครับ ขอบคุณครับ❤️") forState:UIControlStateNormal];
     [_donateButton setTitleColor:PESLime() forState:UIControlStateNormal];
-    _donateButton.backgroundColor = [UIColor colorWithRed:0.07 green:0.09 blue:0.08 alpha:0.85];
-    _donateButton.layer.borderWidth = 1;
-    _donateButton.layer.borderColor = [PESLime() colorWithAlphaComponent:0.6].CGColor;
+    PESGlass(_donateButton, nil);
     _donateButton.titleLabel.adjustsFontSizeToFitWidth = YES;
     _donateButton.titleLabel.minimumScaleFactor = 0.6;
     _donateButton.contentEdgeInsets = UIEdgeInsetsMake(0, 10, 0, 10);
@@ -2379,35 +2379,37 @@ static NSString* PESOnlineAccount()
 
     // Memory-unlock status: whether the re-signed app kept the increased-memory
     // entitlement (4 GB phones crash at full time without it). Tapping it explains.
-    UILabel* mem = [[UILabel alloc] initWithFrame:CGRectZero];
+    UIButton* mem = [UIButton buttonWithType:UIButtonTypeSystem];
     mem.tag = 1705;
-    mem.textAlignment = NSTextAlignmentRight;
-    mem.font = [UIFont systemFontOfSize:10.5 weight:UIFontWeightSemibold];
-    mem.userInteractionEnabled = YES;
-    [mem addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(showMemoryInfo)]];
+    [mem addTarget:self action:@selector(showMemoryInfo) forControlEvents:UIControlEventTouchUpInside];
+    [self styleGlassButton:mem];
     [_launcher addSubview:mem];
     [self refreshMemoryBadge:mem];
 
     _filesButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_filesButton setTitle:PESTr(@"📁  ไฟล์เกม") forState:UIControlStateNormal];
+    [_filesButton setTitle:PESPlain(PESTr(@"📁  ไฟล์เกม")) forState:UIControlStateNormal];
+    PESSymbol(_filesButton, @"folder", PESLime());
     [_filesButton addTarget:self action:@selector(showGameManager) forControlEvents:UIControlEventTouchUpInside];
     [self styleGlassButton:_filesButton];
     [_launcher addSubview:_filesButton];
 
     _settingsButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_settingsButton setTitle:PESTr(@"⚙  ตั้งค่า") forState:UIControlStateNormal];
+    [_settingsButton setTitle:PESPlain(PESTr(@"⚙  ตั้งค่า")) forState:UIControlStateNormal];
+    PESSymbol(_settingsButton, @"gearshape", PESLime());
     [_settingsButton addTarget:self action:@selector(showLauncherSettings) forControlEvents:UIControlEventTouchUpInside];
     [self styleGlassButton:_settingsButton];
     [_launcher addSubview:_settingsButton];
 
     _aboutButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_aboutButton setTitle:PESTr(@"ⓘ  เกี่ยวกับ") forState:UIControlStateNormal];
+    [_aboutButton setTitle:PESPlain(PESTr(@"ⓘ  เกี่ยวกับ")) forState:UIControlStateNormal];
+    PESSymbol(_aboutButton, @"info.circle", PESLime());
     [_aboutButton addTarget:self action:@selector(showAbout) forControlEvents:UIControlEventTouchUpInside];
     [self styleGlassButton:_aboutButton];
     [_launcher addSubview:_aboutButton];
 
     _langButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_langButton setTitle:PESEnglish() ? @"🌐 EN ▾" : @"🌐 TH ▾" forState:UIControlStateNormal];
+    [_langButton setTitle:PESEnglish() ? @"English" : @"ภาษาไทย" forState:UIControlStateNormal];
+    PESSymbol(_langButton, @"globe", PESLime());
     [_langButton addTarget:self action:@selector(languageTapped) forControlEvents:UIControlEventTouchUpInside];
     [self styleGlassButton:_langButton];
     [_launcher addSubview:_langButton];
@@ -2418,26 +2420,19 @@ static NSString* PESOnlineAccount()
     _heartButton.hidden = YES;   // shown once the counter answers
     [_launcher addSubview:_heartButton];
 
-    // The online ranking: a round 🏆 in the free space in the middle; the player can drag it anywhere.
+    // The online ranking: a round trophy beside PLAY; the player can drag it anywhere.
     _rankButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_rankButton setTitle:@"🏆" forState:UIControlStateNormal];
-    _rankButton.backgroundColor = [UIColor colorWithRed:0.07 green:0.09 blue:0.08 alpha:0.92];
-    _rankButton.layer.borderWidth = 1.5;
-    _rankButton.layer.borderColor = PESLime().CGColor;
+    PESSymbol(_rankButton, @"trophy", PESLime());
+    _rankButton.accessibilityLabel = PESPlain(PESTr(@"🏆 อันดับออนไลน์"));
+    [self styleGlassButton:_rankButton];
     [_rankButton addTarget:self action:@selector(openRanking) forControlEvents:UIControlEventTouchUpInside];
     [_rankButton addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(rankDragged:)]];
     [_launcher addSubview:_rankButton];
 
     // The players' chat: a round 💬 floating in the bottom-right corner.
     _chatButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_chatButton setTitle:@"💬" forState:UIControlStateNormal];
-    _chatButton.backgroundColor = [UIColor colorWithRed:0.07 green:0.09 blue:0.08 alpha:0.92];
-    _chatButton.layer.borderWidth = 1.5;
-    _chatButton.layer.borderColor = PESLime().CGColor;
-    _chatButton.layer.shadowColor = UIColor.blackColor.CGColor;
-    _chatButton.layer.shadowOpacity = 0.5;
-    _chatButton.layer.shadowRadius = 6;
-    _chatButton.layer.shadowOffset = CGSizeMake(0, 2);
+    PESSymbol(_chatButton, @"message.fill", PESLime());
+    [self styleGlassButton:_chatButton];
     [_chatButton addTarget:self action:@selector(openChat) forControlEvents:UIControlEventTouchUpInside];
     [_chatButton addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(chatDragged:)]];
     [_launcher addSubview:_chatButton];
@@ -2455,7 +2450,7 @@ static NSString* PESOnlineAccount()
     _chatToast.textColor = UIColor.whiteColor;
     _chatToast.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
     _chatToast.layer.borderWidth = 1;
-    _chatToast.layer.borderColor = PESLime().CGColor;
+    _chatToast.layer.borderColor = PESCardBorder().CGColor;
     _chatToast.layer.cornerRadius = 12;
     _chatToast.clipsToBounds = YES;
     _chatToast.alpha = 0;
@@ -2465,7 +2460,6 @@ static NSString* PESOnlineAccount()
     _chatTimer = [NSTimer timerWithTimeInterval:20.0 target:self selector:@selector(checkChat) userInfo:nil repeats:YES];
     [NSRunLoop.mainRunLoop addTimer:_chatTimer forMode:NSRunLoopCommonModes];
     _playersLabel = [UILabel new];
-    _playersLabel.textAlignment = NSTextAlignmentRight;
     _playersLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.6];
     _playersLabel.adjustsFontSizeToFitWidth = YES;
     _playersLabel.minimumScaleFactor = 0.7;
@@ -2473,45 +2467,50 @@ static NSString* PESOnlineAccount()
     [self applyCommunityStats:nil];
 
     _bugReportButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_bugReportButton setTitle:PESTr(@"🐞  แจ้งบัค") forState:UIControlStateNormal];
+    [_bugReportButton setTitle:PESPlain(PESTr(@"🐞  แจ้งบัค")) forState:UIControlStateNormal];
+    PESSymbol(_bugReportButton, @"ladybug", PESLime());
     [_bugReportButton addTarget:self action:@selector(showBugReport) forControlEvents:UIControlEventTouchUpInside];
     [self styleGlassButton:_bugReportButton];
     [_launcher addSubview:_bugReportButton];
 
     _updateButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_updateButton setTitle:PESTr(@"⟳  อัพเดท") forState:UIControlStateNormal];
+    [_updateButton setTitle:PESPlain(PESTr(@"⟳  อัพเดท")) forState:UIControlStateNormal];
+    PESSymbol(_updateButton, @"arrow.clockwise", PESLime());
     [_updateButton addTarget:self action:@selector(checkForUpdateTapped) forControlEvents:UIControlEventTouchUpInside];
     [self styleGlassButton:_updateButton];
     [_launcher addSubview:_updateButton];
 
     _patchStoreButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_patchStoreButton setTitle:PESTr(@"🧩  แพทช์") forState:UIControlStateNormal];
+    [_patchStoreButton setTitle:PESPlain(PESTr(@"🧩  แพทช์")) forState:UIControlStateNormal];
+    PESSymbol(_patchStoreButton, @"puzzlepiece.extension", PESLime());
     [_patchStoreButton addTarget:self action:@selector(showPatchStore) forControlEvents:UIControlEventTouchUpInside];
     [self styleGlassButton:_patchStoreButton];
     [_launcher addSubview:_patchStoreButton];
 
     _saveButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_saveButton setTitle:PESTr(@"💾  เซฟ") forState:UIControlStateNormal];
+    [_saveButton setTitle:PESPlain(PESTr(@"💾  เซฟ")) forState:UIControlStateNormal];
+    PESSymbol(_saveButton, @"square.and.arrow.down", PESLime());
     [_saveButton addTarget:self action:@selector(showSaveStore) forControlEvents:UIControlEventTouchUpInside];
     [self styleGlassButton:_saveButton];
     [_launcher addSubview:_saveButton];
 
     _keyButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_keyButton setTitle:PESTr(@"🔑  กุญแจ") forState:UIControlStateNormal];
+    [_keyButton setTitle:PESPlain(PESTr(@"🔑  กุญแจ")) forState:UIControlStateNormal];
+    PESSymbol(_keyButton, @"key", PESLime());
     [_keyButton addTarget:self action:@selector(showKeyManager) forControlEvents:UIControlEventTouchUpInside];
     [self styleGlassButton:_keyButton];
     [_launcher addSubview:_keyButton];
 
     _playButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_playButton setTitle:PESTr(@"▶  เล่นเกม") forState:UIControlStateNormal];
+    [_playButton setTitle:PESPlain(PESTr(@"▶  เล่นเกม")) forState:UIControlStateNormal];
+    PESSymbol(_playButton, @"play.fill", PESInk());
     [_playButton addTarget:self action:@selector(playGame) forControlEvents:UIControlEventTouchUpInside];
     _playButton.hidden = YES; // shown only after a complete game install is verified
     [self stylePlayButton:_playButton];
     if (PESChristmas()) {
-        [_playButton setTitle:PESTr(@"🎄  เล่นเกม") forState:UIControlStateNormal];
         [_playButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-        _playButton.backgroundColor = PESChristmasRed();
-        _playButton.layer.shadowColor = PESChristmasRed().CGColor;
+        _playButton.tintColor = UIColor.whiteColor;
+        PESGlass(_playButton, PESChristmasRed());
     }
 
     // Plays and stops the launcher's song, right on the first screen.
@@ -2522,10 +2521,7 @@ static NSString* PESOnlineAccount()
     [self refreshMusicButton];
 
     _downloadPanel = [[UIView alloc] initWithFrame:CGRectZero];
-    _downloadPanel.backgroundColor = [UIColor colorWithRed:0.024 green:0.071 blue:0.047 alpha:0.70];
-    _downloadPanel.layer.cornerRadius = 18;
-    _downloadPanel.layer.borderWidth = 1.0;
-    _downloadPanel.layer.borderColor = [PESLime() colorWithAlphaComponent:0.28].CGColor;
+    PESGlass(_downloadPanel, nil);
     [_launcher addSubview:_downloadPanel];
     // PLAY sits on the left, under the title; the panel on the right never overlaps it.
     [_launcher addSubview:_playButton];
@@ -2539,7 +2535,7 @@ static NSString* PESOnlineAccount()
 
     _downloadInfo = [[UILabel alloc] initWithFrame:CGRectZero];
     _downloadInfo.text = PESTr(@"ISO ของคุณเองผ่านแอป Files");
-    _downloadInfo.textColor = [UIColor colorWithRed:0.74 green:0.80 blue:0.87 alpha:1];
+    _downloadInfo.textColor = [UIColor colorWithWhite:1 alpha:0.7];
     _downloadInfo.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
     _downloadInfo.numberOfLines = 2;
     [_downloadPanel addSubview:_downloadInfo];
@@ -2568,21 +2564,23 @@ static NSString* PESOnlineAccount()
     [_downloadPanel addSubview:_downloadBackupButton];
     _downloadBackupButton.hidden = YES;   // PES 2018: no game download links; the player adds their own ISO in Files
 
-    UILabel* statusRows = [[UILabel alloc] initWithFrame:CGRectZero];
-    statusRows.numberOfLines = 0;
+    PESStatusList* statusRows = [[PESStatusList alloc] initWithFrame:CGRectZero];
     statusRows.tag = 1720;
     [_downloadPanel addSubview:statusRows];
 
     // ---- install page (shown until the game is installed) ----
     _pickISOButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_pickISOButton setTitle:PESTr(@"📁  เลือก ISO จาก Files") forState:UIControlStateNormal];
+    [_pickISOButton setTitle:PESPlain(PESTr(@"📁  เลือก ISO จาก Files")) forState:UIControlStateNormal];
+    PESSymbol(_pickISOButton, @"folder.fill", PESInk());
     [_pickISOButton addTarget:self action:@selector(chooseGameImage) forControlEvents:UIControlEventTouchUpInside];
-    [self stylePlayButton:_pickISOButton];
+    [self stylePanelButton:_pickISOButton];
+    _pickISOButton.backgroundColor = PESLime();
+    [_pickISOButton setTitleColor:PESInk() forState:UIControlStateNormal];
     [_downloadPanel addSubview:_pickISOButton];
 
     UILabel* orLabel = [UILabel new];
     orLabel.text = PESTr(@"หรือ  ·  ดาวน์โหลดจากลิงก์ของคุณเอง");
-    orLabel.textColor = [UIColor colorWithRed:0.74 green:0.80 blue:0.87 alpha:1];
+    orLabel.textColor = [UIColor colorWithWhite:1 alpha:0.7];
     orLabel.tag = 1721;
     [_downloadPanel addSubview:orLabel];
 
@@ -2594,7 +2592,7 @@ static NSString* PESOnlineAccount()
     _linkField.backgroundColor = [UIColor colorWithWhite:0 alpha:0.35];
     _linkField.layer.cornerRadius = 10;
     _linkField.layer.borderWidth = 1;
-    _linkField.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.2].CGColor;
+    _linkField.layer.borderColor = PESCardBorder().CGColor;
     _linkField.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 12, 10)];
     _linkField.leftViewMode = UITextFieldViewModeAlways;
     _linkField.keyboardType = UIKeyboardTypeURL;
@@ -2609,25 +2607,23 @@ static NSString* PESOnlineAccount()
     _linkGoButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [_linkGoButton setTitle:PESTr(@"ดาวน์โหลด") forState:UIControlStateNormal];
     [_linkGoButton setTitleColor:PESLime() forState:UIControlStateNormal];
-    _linkGoButton.backgroundColor = [PESLime() colorWithAlphaComponent:0.15];
-    _linkGoButton.layer.cornerRadius = 10;
-    _linkGoButton.layer.borderWidth = 1;
-    _linkGoButton.layer.borderColor = PESLime().CGColor;
+    _linkGoButton.backgroundColor = [PESLime() colorWithAlphaComponent:0.18];
     [_linkGoButton addTarget:self action:@selector(downloadOwnLink) forControlEvents:UIControlEventTouchUpInside];
     [_downloadPanel addSubview:_linkGoButton];
 
     UILabel* linkHint = [UILabel new];
     linkHint.text = PESTr(@"ลิงก์ตรง, Google Drive หรือหน้าแชร์ GoFile · ISO ไฟล์เดียว · พักและต่อได้");
-    linkHint.textColor = [UIColor colorWithRed:0.60 green:0.68 blue:0.73 alpha:1];
+    linkHint.textColor = [UIColor colorWithWhite:1 alpha:0.55];
     linkHint.adjustsFontSizeToFitWidth = YES;
     linkHint.minimumScaleFactor = 0.7;
     linkHint.tag = 1722;
     [_downloadPanel addSubview:linkHint];
 
     _airdropButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_airdropButton setTitle:PESTr(@"💻  โอนจากคอมผ่าน AirDrop / Finder (วิธีทำ)") forState:UIControlStateNormal];
+    [_airdropButton setTitle:PESPlain(PESTr(@"💻  โอนจากคอมผ่าน AirDrop / Finder (วิธีทำ)")) forState:UIControlStateNormal];
+    PESSymbol(_airdropButton, @"laptopcomputer", PESLime());
     [_airdropButton addTarget:self action:@selector(showTransferHelp) forControlEvents:UIControlEventTouchUpInside];
-    [self styleGlassButton:_airdropButton];
+    [self stylePanelButton:_airdropButton];
     [_downloadPanel addSubview:_airdropButton];
 
     // The install steps, on the left in PLAY's place until the game is installed.
@@ -2639,8 +2635,9 @@ static NSString* PESOnlineAccount()
     _status = [[UILabel alloc] initWithFrame:CGRectZero];
     _status.numberOfLines = 1;
     _status.textColor = UIColor.whiteColor;
-    _status.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
-    _status.text = PESTr(@"🔴 ตรวจไม่พบไฟล์เกม · เลือกดาวน์โหลดหรือนำเข้า ISO");
+    _status.adjustsFontSizeToFitWidth = YES;
+    _status.minimumScaleFactor = 0.65;
+    _status.text = PESPlain(PESTr(@"🔴 ตรวจไม่พบไฟล์เกม · เลือกดาวน์โหลดหรือนำเข้า ISO"));
     [_downloadPanel addSubview:_status];
 
     _downloadStatus = [[UILabel alloc] initWithFrame:CGRectZero];
@@ -2653,27 +2650,30 @@ static NSString* PESOnlineAccount()
     [_downloadPanel addSubview:_downloadStatus];
 
     _downloadProgress = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
-    _downloadProgress.progressTintColor = [UIColor colorWithRed:0.05 green:0.62 blue:1 alpha:1];
-    _downloadProgress.trackTintColor = [UIColor colorWithWhite:0.35 alpha:1];
+    _downloadProgress.progressTintColor = PESLime();
+    _downloadProgress.trackTintColor = [UIColor colorWithWhite:1 alpha:0.18];
     _downloadProgress.progress = 0;
     [_downloadPanel addSubview:_downloadProgress];
 
     _pauseButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_pauseButton setTitle:PESTr(@"Ⅱ พัก") forState:UIControlStateNormal];
+    [_pauseButton setTitle:PESPlain(PESTr(@"Ⅱ พัก")) forState:UIControlStateNormal];
+    PESSymbol(_pauseButton, @"pause.fill", PESLime());
     [_pauseButton addTarget:self action:@selector(pauseGameDownload) forControlEvents:UIControlEventTouchUpInside];
-    [self styleGlassButton:_pauseButton];
+    [self stylePanelButton:_pauseButton];
     [_downloadPanel addSubview:_pauseButton];
 
     _resumeButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_resumeButton setTitle:PESTr(@"▶ ต่อ") forState:UIControlStateNormal];
+    [_resumeButton setTitle:PESPlain(PESTr(@"▶ ต่อ")) forState:UIControlStateNormal];
+    PESSymbol(_resumeButton, @"play.fill", PESLime());
     [_resumeButton addTarget:self action:@selector(resumeGameDownload) forControlEvents:UIControlEventTouchUpInside];
-    [self styleGlassButton:_resumeButton];
+    [self stylePanelButton:_resumeButton];
     [_downloadPanel addSubview:_resumeButton];
 
     _cancelButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_cancelButton setTitle:PESTr(@"✕ ยกเลิก") forState:UIControlStateNormal];
+    [_cancelButton setTitle:PESPlain(PESTr(@"✕ ยกเลิก")) forState:UIControlStateNormal];
+    PESSymbol(_cancelButton, @"xmark", PESLime());
     [_cancelButton addTarget:self action:@selector(cancelGameDownload) forControlEvents:UIControlEventTouchUpInside];
-    [self styleGlassButton:_cancelButton];
+    [self stylePanelButton:_cancelButton];
     [_downloadPanel addSubview:_cancelButton];
 
     _downloadControlsButton = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -2725,6 +2725,8 @@ static NSString* PESOnlineAccount()
     [NSNotificationCenter.defaultCenter addObserverForName:@"PESInstallProgressDidChange"
         object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
             NSString *message = note.userInfo[@"text"];
+            self->_transferSeen = CACurrentMediaTime();
+            [self refreshTransferControls];
             double fraction = [note.userInfo[@"fraction"] doubleValue];
             if (fraction >= 0.0) {
                 self->_downloadProgress.progress = (float)fraction;
@@ -2772,11 +2774,12 @@ static NSString* PESOnlineAccount()
 
     // The chat over the running game: a 💬 of its own, dragged anywhere.
     _gameChatButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_gameChatButton setTitle:@"💬" forState:UIControlStateNormal];
-    _gameChatButton.titleLabel.font = [UIFont systemFontOfSize:21];
-    _gameChatButton.backgroundColor = [UIColor colorWithRed:0.07 green:0.09 blue:0.08 alpha:0.7];
-    _gameChatButton.layer.borderWidth = 1.5;
-    _gameChatButton.layer.borderColor = PESLime().CGColor;
+    PESSymbol(_gameChatButton, @"message.fill", PESLime());
+    PESSymbolSize(_gameChatButton, 17.0);
+    // Over the game: a plain colour, as live glass would cost frames.
+    _gameChatButton.backgroundColor = [UIColor colorWithRed:0.05 green:0.08 blue:0.09 alpha:0.7];
+    _gameChatButton.layer.borderWidth = 1;
+    _gameChatButton.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.35].CGColor;
     _gameChatButton.layer.cornerRadius = 22;
     _gameChatButton.bounds = CGRectMake(0, 0, 44, 44);
     _gameChatButton.hidden = YES;
@@ -2798,8 +2801,8 @@ static NSString* PESOnlineAccount()
     [_skipReplay setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
     _skipReplay.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightBold];
     _skipReplay.backgroundColor = [UIColor colorWithRed:0.07 green:0.09 blue:0.08 alpha:0.75];
-    _skipReplay.layer.borderWidth = 1.5;
-    _skipReplay.layer.borderColor = PESLime().CGColor;
+    _skipReplay.layer.borderWidth = 1;
+    _skipReplay.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.35].CGColor;
     _skipReplay.layer.cornerRadius = 19;
     _skipReplay.hidden = YES;
     [_skipReplay addTarget:self action:@selector(skipReplayTapped) forControlEvents:UIControlEventTouchUpInside];
@@ -2938,205 +2941,189 @@ static NSString* PESOnlineAccount()
     UILabel* buildTag = (UILabel*)[_launcher viewWithTag:1707];
     buildTag.font = [UIFont systemFontOfSize:MAX(11.0, 14.0 * scale) weight:UIFontWeightBold];
     buildTag.frame = CGRectMake(leftX + 2.0 * scale, edgeTop + 3.0 * scale, leftW * 0.5, 19.0 * scale);
-    UIView* accent = [_launcher viewWithTag:1704];
-    accent.frame = CGRectMake(leftX + 2.0 * scale, CGRectGetMaxY(_brand.frame) + 8.0 * scale, 72.0 * scale, 5.0 * scale);
-    accent.layer.cornerRadius = 2.5 * scale;
     UILabel* subtitle = (UILabel*)[_launcher viewWithTag:1702];
     subtitle.font = [UIFont systemFontOfSize:MAX(9.0, 12.0 * scale) weight:UIFontWeightMedium];
-    subtitle.frame = CGRectMake(leftX + 2.0 * scale, CGRectGetMaxY(accent.frame) + 7.0 * scale, leftW * 0.92, 18.0 * scale);
+    subtitle.frame = CGRectMake(leftX + 2.0 * scale, CGRectGetMaxY(_brand.frame) + 3.0 * scale, leftW * 0.92, 18.0 * scale);
+    // What the buttons and lines of the left column may take.
+    const CGFloat columnW = leftW - 14.0 * scale;
     // Memory-unlock badge (tap explains), under the subtitle.
-    UILabel* mem = (UILabel*)[_launcher viewWithTag:1705];
-    mem.textAlignment = NSTextAlignmentLeft;
-    mem.font = [UIFont systemFontOfSize:MAX(8.0, 10.5 * scale) weight:UIFontWeightSemibold];
-    mem.frame = CGRectMake(leftX + 2.0 * scale, CGRectGetMaxY(subtitle.frame) + 4.0 * scale, leftW * 0.92, 16.0 * scale);
-    UILabel* version = (UILabel*)[_launcher viewWithTag:1703];
-    version.font = [UIFont systemFontOfSize:MAX(8.0, 10.0 * scale) weight:UIFontWeightMedium];
-    version.frame = CGRectMake(leftX, h - edgeBottom - 18.0 * scale, leftW, 16.0 * scale);
-    // "by JPCPhone" right after the version line, in the accent colour.
-    UILabel* credit = (UILabel*)[_launcher viewWithTag:1706];
-    credit.font = [UIFont systemFontOfSize:MAX(8.0, 10.0 * scale) weight:UIFontWeightBold];
-    const CGFloat versionW = MIN(leftW, ceil([version sizeThatFits:CGSizeMake(leftW, 16.0 * scale)].width));
-    // The heart and the player count share the bottom line, at its right end.
-    const CGFloat heartW = MIN(200.0 * scale, leftW * 0.42), heartH = 26.0 * scale;
+    UIButton* mem = (UIButton*)[_launcher viewWithTag:1705];
     {
-        const CGFloat chatD = 46.0 * scale;
-        if (!_chatDragging) {
-            _chatButton.frame = CGRectMake(w - safe.right - chatD - 14.0 * scale, h - safe.bottom - chatD - 10.0 * scale, chatD, chatD);
-            // Where the player last dropped it, kept as fractions of the screen so it survives rotation.
-            NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
-            if ([d objectForKey:@"chat_button_x"] && [d objectForKey:@"chat_button_y"])
-                _chatButton.center = [self chatButtonClamp:CGPointMake([d doubleForKey:@"chat_button_x"] * w,
-                                                                       [d doubleForKey:@"chat_button_y"] * h) snap:NO];
-        }
-        _chatButton.layer.cornerRadius = chatD / 2.0;
-        if (!_rankDragging) {
-            // Mid-screen beside the title, clear of every other button, until the player moves it.
-            _rankButton.frame = CGRectMake(w / 2.0 - chatD / 2.0, CGRectGetMaxY(_brand.frame) - chatD / 2.0, chatD, chatD);
-            NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
-            if ([d objectForKey:@"rank_button_x"] && [d objectForKey:@"rank_button_y"])
-                _rankButton.center = [self chatButtonClamp:CGPointMake([d doubleForKey:@"rank_button_x"] * w,
-                                                                       [d doubleForKey:@"rank_button_y"] * h) snap:NO];
-        }
-        _rankButton.layer.cornerRadius = chatD / 2.0;
-        _rankButton.titleLabel.font = [UIFont systemFontOfSize:22.0 * scale];
-        _rankButton.hidden = [NSUserDefaults.standardUserDefaults stringForKey:@"online_server"].length == 0;
-        [self layoutChatBadge];
-        _chatButton.titleLabel.font = [UIFont systemFontOfSize:22.0 * scale];
-        [_launcher bringSubviewToFront:_rankButton];
-        [_launcher bringSubviewToFront:_chatButton];
+        const CGFloat memH = 23.0 * scale;
+        mem.titleLabel.font = [UIFont systemFontOfSize:MAX(8.5, 10.5 * scale) weight:UIFontWeightSemibold];
+        PESSymbolSize(mem, MAX(8.0, 10.0 * scale));
+        mem.frame = CGRectMake(leftX, CGRectGetMaxY(subtitle.frame) + 5.0 * scale,
+                               MIN(columnW, ceil(mem.intrinsicContentSize.width) + 8.0), memH);
+        mem.layer.cornerRadius = memH / 2.0;
     }
-    _heartButton.frame = CGRectMake(leftX + leftW - heartW, version.frame.origin.y + 8.0 * scale - heartH / 2.0, heartW, heartH);
-    _heartButton.titleLabel.font = [UIFont systemFontOfSize:MAX(9.0, 11.0 * scale) weight:UIFontWeightBold];
-    _heartButton.titleLabel.adjustsFontSizeToFitWidth = YES;
-    _heartButton.titleLabel.minimumScaleFactor = 0.7;
-    _heartButton.layer.cornerRadius = heartH / 2.0;
-    const CGFloat creditW = ceil([credit sizeThatFits:CGSizeMake(leftW, 16.0 * scale)].width);
-    credit.frame = CGRectMake(leftX + versionW + 8.0 * scale, version.frame.origin.y,
-                              MAX(0.0, MIN(creditW, leftW - versionW - 8.0 * scale)), 16.0 * scale);
-    _contactHint.font = [UIFont systemFontOfSize:MAX(8.0, 10.0 * scale) weight:UIFontWeightSemibold];
-    // Sits just above the credit, its arrow pointing down at it, so the bottom
-    // row (credit, players, heart) keeps its room.
-    const CGFloat hintW = ceil([_contactHint sizeThatFits:CGSizeMake(leftW, 16.0 * scale)].width);
-    _contactHint.frame = CGRectMake(credit.frame.origin.x + MAX(0.0, (credit.frame.size.width - hintW) / 2.0),
-                                    version.frame.origin.y - 17.0 * scale, hintW, 16.0 * scale);
-    // Left of the contact hint, above the version line.
-    {
-        _donateButton.titleLabel.font = [UIFont systemFontOfSize:MAX(9.0, 11.5 * scale) weight:UIFontWeightBold];
-        const CGFloat donateH = 26.0 * scale;
-        const CGFloat donateW = MIN(MAX(versionW, 160.0 * scale), MAX(0.0, _contactHint.frame.origin.x - leftX - 10.0 * scale));
-        _donateButton.frame = CGRectMake(leftX, version.frame.origin.y - donateH - 8.0 * scale, donateW, donateH);
-        _donateButton.layer.cornerRadius = donateH / 2.0;
-    }
-    _playersLabel.font = [UIFont systemFontOfSize:MAX(8.0, 10.0 * scale) weight:UIFontWeightSemibold];
-    // One line up, over the heart button and centred on it: the bottom line has
-    // no room left beside the credit once the heart's pill is there.
-    _playersLabel.textAlignment = NSTextAlignmentCenter;
-    _playersLabel.frame = CGRectMake(_heartButton.frame.origin.x, CGRectGetMinY(_heartButton.frame) - 20.0 * scale,
-                                     _heartButton.frame.size.width, 16.0 * scale);
 
-    const CGFloat playW = MIN(250.0 * scale, leftW * 0.62);
-    const CGFloat playH = (compact ? 46.0 : 54.0) * scale;
-    const CGFloat playY = MAX(CGRectGetMaxY(subtitle.frame) + 22.0 * scale, h * 0.42);
+    // From the bottom up: the small print, the two thank-you pills, then the free space.
+    const CGFloat lineH = 16.0 * scale, lineY = h - edgeBottom - lineH;
+    {
+        // One line: version, credit, contact, players. Each takes what it needs, the last the rest.
+        UILabel* version = (UILabel*)[_launcher viewWithTag:1703];
+        UILabel* credit = (UILabel*)[_launcher viewWithTag:1706];
+        CGFloat x = leftX + 1.0 * scale;
+        const CGFloat right = leftX + columnW;
+        for (UILabel* one in @[version, credit, _contactHint, _playersLabel]) {
+            const BOOL gold = one == credit || one == _contactHint;
+            one.font = [UIFont systemFontOfSize:MAX(8.0, 10.0 * scale) weight:gold ? UIFontWeightBold : UIFontWeightMedium];
+            if (one.hidden || !one.text.length) { one.frame = CGRectZero; continue; }
+            const CGFloat need = ceil([one sizeThatFits:CGSizeMake(columnW, lineH)].width);
+            one.frame = CGRectMake(x, lineY, MAX(0.0, MIN(need, right - x)), lineH);
+            x = CGRectGetMaxX(one.frame) + (one == credit ? 5.0 : 11.0) * scale;
+        }
+    }
+    const CGFloat pillH = 28.0 * scale, pillY = lineY - pillH - 6.0 * scale;
+    {
+        CGFloat x = leftX;
+        for (UIButton* pill in @[_donateButton, _heartButton]) {
+            pill.titleLabel.font = [UIFont systemFontOfSize:MAX(9.0, 11.0 * scale) weight:UIFontWeightSemibold];
+            pill.titleLabel.adjustsFontSizeToFitWidth = YES;
+            pill.titleLabel.minimumScaleFactor = 0.6;
+            pill.layer.cornerRadius = pillH / 2.0;
+            if (pill.hidden) continue;
+            const CGFloat need = ceil([pill.titleLabel sizeThatFits:CGSizeMake(columnW, pillH)].width) + 26.0 * scale;
+            pill.frame = CGRectMake(x, pillY, MIN(need, pill == _donateButton ? columnW * 0.55 : leftX + columnW - x), pillH);
+            x = CGRectGetMaxX(pill.frame) + 9.0 * scale;
+        }
+    }
+
+    // PLAY, with the song and the ranking as round buttons beside it.
+    const CGFloat playW = MIN(250.0 * scale, leftW * 0.56);
+    const CGFloat playH = (compact ? 48.0 : 54.0) * scale;
+    const CGFloat playY = MAX(CGRectGetMaxY(mem.frame) + 12.0 * scale, h * 0.42);
     _playButton.frame = CGRectMake(leftX, playY, playW, playH);
-    _playButton.titleLabel.font = [UIFont systemFontOfSize:MAX(15.0, 20.0 * scale) weight:UIFontWeightHeavy];
-    _playButton.layer.cornerRadius = 14.0 * scale;
+    _playButton.titleLabel.font = [UIFont systemFontOfSize:MAX(15.0, 20.0 * scale) weight:UIFontWeightBold];
+    PESSymbolSize(_playButton, MAX(13.0, 17.0 * scale));
+    _playButton.layer.cornerRadius = playH / 2.0;
 
-    {
-        // Beside PLAY; on the install page, at the right end above the menu, clear of the steps.
-        const CGFloat musicW = 118.0 * scale, musicH = (compact ? 36.0 : 40.0) * scale;
-        _musicButton.frame = _playButton.hidden
-            ? CGRectMake(leftX + leftW - musicW, playY - musicH - 10.0 * scale, musicW, musicH)
-            : CGRectMake(CGRectGetMaxX(_playButton.frame) + 10.0 * scale, playY + (playH - musicH) / 2.0, musicW, musicH);
-        _musicButton.titleLabel.font = [UIFont systemFontOfSize:MAX(10.0, 13.0 * scale) weight:UIFontWeightBold];
-        _musicButton.titleLabel.adjustsFontSizeToFitWidth = YES;
-        _musicButton.titleLabel.minimumScaleFactor = 0.7;
-        _musicButton.layer.cornerRadius = musicH / 2.0;
-    }
-
-    // The menu sits under PLAY, or takes its place while PLAY is hidden (no game installed yet).
+    // The menu: two rows of four. It sits under PLAY; on the install page it stands on the
+    // pills at the bottom, which leaves PLAY's place to the steps.
     const CGFloat menuGap = 9.0 * scale;
-    const CGFloat menuH = (compact ? 34.0 : 38.0) * scale;
-    const CGFloat menuW = MIN(112.0 * scale, (leftW - 14.0 * scale - menuGap * 3.0) / 4.0);
-    const CGFloat menuTop = _playButton.hidden ? playY : CGRectGetMaxY(_playButton.frame) + 12.0 * scale;
+    const CGFloat menuH = (compact ? 35.0 : 38.0) * scale;
+    const CGFloat menuW = MIN(112.0 * scale, (columnW - menuGap * 3.0) / 4.0);
+    const CGFloat menuTop = _playButton.hidden ? pillY - 12.0 * scale - menuH * 2.0 - menuGap
+                                               : CGRectGetMaxY(_playButton.frame) + 12.0 * scale;
+    // settings, files, about, bug; then update, patches, saves, key.
     NSArray<UIButton*>* menu = @[_settingsButton, _filesButton, _aboutButton, _bugReportButton,
                                  _updateButton, _patchStoreButton, _saveButton, _keyButton];
     for (NSUInteger i = 0; i < menu.count; i++) {
-        // Two rows: settings, files, about, bug; then update, patches, saves, key.
         const NSUInteger col = i % 4, row = i / 4;
         menu[i].frame = CGRectMake(leftX + (menuW + menuGap) * col, menuTop + (menuH + menuGap) * row, menuW, menuH);
         menu[i].titleLabel.font = [UIFont systemFontOfSize:MAX(10.0, 12.0 * scale) weight:UIFontWeightSemibold];
         menu[i].titleLabel.adjustsFontSizeToFitWidth = YES;
         menu[i].titleLabel.minimumScaleFactor = 0.7;
-        menu[i].layer.cornerRadius = 11.0 * scale;
+        PESSymbolSize(menu[i], MAX(10.0, 12.5 * scale));
+        menu[i].layer.cornerRadius = menuH / 2.0;
     }
 
-    const CGFloat panelTop = edgeTop + 22.0 * scale;
+    NSUserDefaults* places = NSUserDefaults.standardUserDefaults;
+    const CGFloat chatD = 46.0 * scale;
+    const CGPoint chatHome = CGPointMake(w - edgeRight - chatD / 2.0, h - edgeBottom - chatD / 2.0);
     {
-        // The language pill, above the right-hand card's top right corner.
-        _langButton.titleLabel.font = [UIFont systemFontOfSize:MAX(9.0, 11.0 * scale) weight:UIFontWeightBold];
-        const CGFloat langH = 19.0 * scale, langW = 66.0 * scale;
-        _langButton.frame = CGRectMake(w - edgeRight - langW, MAX(2.0, panelTop - langH - 3.0 * scale), langW, langH);
+        const BOOL installPage = _playButton.hidden;
+        const CGFloat d = installPage ? chatD : playH;
+        // Beside PLAY; on the install page at the right end, clear of the steps.
+        const CGFloat x = installPage ? leftX + menuW * 4.0 + menuGap * 3.0 - d * 2.0 - 10.0 * scale
+                                      : CGRectGetMaxX(_playButton.frame) + 10.0 * scale;
+        const CGFloat y = installPage ? CGRectGetMinY(mem.frame) : playY;
+        _musicButton.frame = CGRectMake(x, y, d, d);
+        _musicButton.layer.cornerRadius = d / 2.0;
+        PESSymbolSize(_musicButton, 18.0 * scale);
+        // The 💬 floats in the bottom right corner, or where the player last dropped it, kept
+        // as fractions of the screen so it survives rotation.
+        if (!_chatDragging) {
+            _chatButton.bounds = CGRectMake(0, 0, chatD, chatD);
+            _chatButton.center = [places objectForKey:@"chat_button_x"] && [places objectForKey:@"chat_button_y"]
+                ? [self chatButtonClamp:CGPointMake([places doubleForKey:@"chat_button_x"] * w,
+                                                    [places doubleForKey:@"chat_button_y"] * h) snap:NO]
+                : chatHome;
+        }
+        _chatButton.layer.cornerRadius = chatD / 2.0;
+        PESSymbolSize(_chatButton, 18.0 * scale);
+        if (!_rankDragging) {
+            _rankButton.bounds = CGRectMake(0, 0, d, d);
+            _rankButton.center = [places objectForKey:@"rank_button_x"] && [places objectForKey:@"rank_button_y"]
+                ? [self chatButtonClamp:CGPointMake([places doubleForKey:@"rank_button_x"] * w,
+                                                    [places doubleForKey:@"rank_button_y"] * h) snap:NO]
+                : CGPointMake(CGRectGetMaxX(_musicButton.frame) + 10.0 * scale + d / 2.0, CGRectGetMidY(_musicButton.frame));
+        }
+        _rankButton.layer.cornerRadius = d / 2.0;
+        PESSymbolSize(_rankButton, 18.0 * scale);
+        _rankButton.hidden = [places stringForKey:@"online_server"].length == 0;
+        [self layoutChatBadge];
+        [_launcher bringSubviewToFront:_rankButton];
+        [_launcher bringSubviewToFront:_chatButton];
+    }
+    {
+        // The language pill, left of the 💬 or in its corner when the 💬 was dragged away.
+        _langButton.titleLabel.font = [UIFont systemFontOfSize:MAX(9.0, 11.0 * scale) weight:UIFontWeightSemibold];
+        PESSymbolSize(_langButton, MAX(9.0, 11.5 * scale));
+        const CGFloat langH = 30.0 * scale, langW = 100.0 * scale;
+        CGRect lang = CGRectMake(w - edgeRight - langW, chatHome.y - langH / 2.0, langW, langH);
+        const CGRect chat = CGRectMake(_chatButton.center.x - chatD / 2.0, _chatButton.center.y - chatD / 2.0, chatD, chatD);
+        if (CGRectIntersectsRect(lang, CGRectInset(chat, -4.0, -4.0))) lang.origin.x = CGRectGetMinX(chat) - langW - 10.0 * scale;
+        _langButton.frame = lang;
         _langButton.layer.cornerRadius = langH / 2.0;
     }
-    const CGFloat panelH = MAX(150.0 * scale, h - panelTop - MAX(20.0 * scale, edgeBottom + 12.0 * scale));
+
+    // ---- the card on the right
+    const CGFloat panelTop = edgeTop + 16.0 * scale;
+    const CGFloat panelH = MIN(400.0 * scale, MAX(150.0 * scale, chatHome.y - chatD / 2.0 - 9.0 * scale - panelTop));
     _downloadPanel.frame = CGRectMake(w - edgeRight - panelW, panelTop, panelW, panelH);
-    _downloadPanel.layer.cornerRadius = 18.0 * scale;
+    _downloadPanel.layer.cornerRadius = 25.0 * scale;
 
-    const CGFloat pad = (compact ? 9.0 : 13.0) * scale;
+    const BOOL installed = !_playButton.hidden;
+    const BOOL busy = [self transferBusy];
+    const CGFloat pad = (compact ? 13.0 : 17.0) * scale;
     const CGFloat innerW = MAX(1.0, panelW - pad * 2.0);
-    const CGFloat titleH = (compact ? 20.0 : 25.0) * scale;
-    ((UILabel*)[_downloadPanel viewWithTag:1710]).font =
-        [UIFont systemFontOfSize:MAX(11.0, 17.0 * scale) weight:UIFontWeightBold];
-    ((UILabel*)[_downloadPanel viewWithTag:1710]).frame =
-        CGRectMake(pad, 7.0 * scale, innerW, titleH);
-    _downloadInfo.font = [UIFont systemFontOfSize:MAX(8.0, 11.0 * scale) weight:UIFontWeightMedium];
-    _downloadInfo.frame = CGRectMake(pad, 7.0 * scale + titleH, innerW,
-                                     (compact ? 25.0 : 32.0) * scale);
-
-    const CGFloat controlH = (compact ? 28.0 : 34.0) * scale;
-    const CGFloat controlsY = MAX(panelH - controlH - 7.0 * scale, panelH * 0.72);
-    const CGFloat controlGap = 6.0 * scale;
-    const CGFloat controlW = MAX(42.0 * scale, (innerW * 0.48 - controlGap * 2.0) / 3.0);
-    _pauseButton.frame = CGRectMake(pad + innerW - (controlW * 3.0 + controlGap * 2.0),
-                                    controlsY, controlW, controlH);
-    _resumeButton.frame = CGRectMake(CGRectGetMaxX(_pauseButton.frame) + controlGap,
-                                     controlsY, controlW, controlH);
-    _cancelButton.frame = CGRectMake(CGRectGetMaxX(_resumeButton.frame) + controlGap,
-                                     controlsY, controlW, controlH);
-
-    // Keep the game-state/download status on its own row ABOVE the download
-    // buttons. A fixed one-line row prevents ready/not-found text from colliding
-    // with download progress or controls on compact landscape screens.
-    _status.font = [UIFont systemFontOfSize:MAX(8.0, 11.0 * scale) weight:UIFontWeightMedium];
-    const CGFloat statusY = 7.0 * scale + titleH + (compact ? 25.0 : 32.0) * scale + 3.0 * scale;
-    const CGFloat statusH = 20.0 * scale;
-    const CGFloat actionY = statusY + statusH + 5.0 * scale;
-    _status.frame = CGRectMake(pad, statusY, innerW, statusH);
+    UILabel* heading = (UILabel*)[_downloadPanel viewWithTag:1710];
+    heading.text = installed ? PESTr(@"สถานะเกม") : PESTr(@"เลือกวิธีใส่เกม");
+    heading.font = [UIFont systemFontOfSize:MAX(12.0, 17.5 * scale) weight:UIFontWeightBold];
+    heading.frame = CGRectMake(pad, 11.0 * scale, innerW, 25.0 * scale);
+    // Under the heading: how it stands. The install page has a line of explanation first.
+    CGFloat y = CGRectGetMaxY(heading.frame);
+    _downloadInfo.hidden = installed;
+    _downloadInfo.text = PESTr(@"ISO ไฟล์เดียว หรือไฟล์ที่หั่นเป็นหลายส่วน (เช่น Game18-1…5)");
+    _downloadInfo.font = [UIFont systemFontOfSize:MAX(8.0, 10.5 * scale) weight:UIFontWeightMedium];
+    _downloadInfo.frame = CGRectMake(pad, y, innerW, 28.0 * scale);
+    if (!installed) y = CGRectGetMaxY(_downloadInfo.frame);
+    _status.font = [UIFont systemFontOfSize:MAX(8.5, 11.5 * scale) weight:UIFontWeightMedium];
     _status.numberOfLines = 1;
-    _downloadStatus.frame = CGRectMake(pad, controlsY - 38.0 * scale, innerW, 18.0 * scale);
+    _status.frame = CGRectMake(pad, y, innerW, 19.0 * scale);
+    const CGFloat actionY = CGRectGetMaxY(_status.frame) + (installed ? 5.0 : 6.0) * scale;
 
-    const CGFloat actionH = (compact ? 34.0 : 42.0) * scale;
-    const CGFloat actionGap = 7.0 * scale;
-    const CGFloat actionW = (innerW - actionGap * 2.0) / 3.0;
-    _downloadMainButton.frame = CGRectMake(pad, actionY, actionW, actionH);
-    _downloadURLButton.frame = CGRectMake(pad + actionW + actionGap, actionY, actionW, actionH);
-    _downloadBackupButton.frame = CGRectMake(pad + (actionW + actionGap) * 2.0, actionY, actionW, actionH);
-    _downloadMainButton.titleLabel.font = [UIFont systemFontOfSize:MAX(9.0, 14.0 * scale)
-                                                              weight:UIFontWeightBold];
-    _downloadURLButton.titleLabel.font = [UIFont systemFontOfSize:MAX(8.0, 12.0 * scale)
-                                                             weight:UIFontWeightSemibold];
-    _downloadBackupButton.titleLabel.font = [UIFont systemFontOfSize:MAX(8.0, 12.0 * scale)
-                                                               weight:UIFontWeightSemibold];
+    // While something downloads or installs, the bottom of the card shows it.
+    const CGFloat controlH = 30.0 * scale, controlGap = 7.0 * scale;
+    const CGFloat controlsY = panelH - controlH - 13.0 * scale;
+    const CGFloat controlW = (innerW - controlGap * 2.0) / 3.0;
+    NSArray<UIButton*>* controls = @[_pauseButton, _resumeButton, _cancelButton];
+    for (NSUInteger i = 0; i < controls.count; i++) {
+        controls[i].frame = CGRectMake(pad + (controlW + controlGap) * i, controlsY, controlW, controlH);
+        controls[i].titleLabel.font = [UIFont systemFontOfSize:MAX(9.0, 11.5 * scale) weight:UIFontWeightSemibold];
+        controls[i].titleLabel.adjustsFontSizeToFitWidth = YES;
+        controls[i].titleLabel.minimumScaleFactor = 0.7;
+        PESSymbolSize(controls[i], MAX(8.0, 10.0 * scale));
+        controls[i].layer.cornerRadius = controlH / 2.0;
+    }
+    _downloadStatus.font = [UIFont monospacedDigitSystemFontOfSize:MAX(8.5, 11.0 * scale) weight:UIFontWeightSemibold];
+    _downloadStatus.frame = CGRectMake(pad, controlsY - 34.0 * scale, innerW, 17.0 * scale);
     // A thicker bar than UIProgressView's hairline: its height is fixed, so
     // it is laid out plain and then stretched about its centre.
     _downloadProgress.transform = CGAffineTransformIdentity;
     _downloadProgress.frame = CGRectMake(pad, controlsY - 12.0 * scale, innerW, 4.0 * scale);
-    _downloadProgress.transform = CGAffineTransformMakeScale(1.0, 3.0);
+    _downloadProgress.transform = CGAffineTransformMakeScale(1.0, 1.6);
     _downloadProgress.layer.cornerRadius = 2.0 * scale;
     _downloadProgress.clipsToBounds = YES;
+    [self refreshTransferControls];
 
-    // Keep the three download controls as the topmost hit targets in their row.
-    // This avoids decorative/status subviews intercepting taps after relayout.
-    for (UIButton *button in @[_downloadMainButton, _downloadURLButton, _downloadBackupButton]) {
-        button.userInteractionEnabled = YES;
-        button.exclusiveTouch = YES;
-        if (!g_installing.load() && !_downloadManager.isRunning && !_downloadManager.isPaused)
-            button.enabled = YES;
-        [_downloadPanel bringSubviewToFront:button];
-    }
-
-    // The status rows fill the space the (hidden) download links used.
-    UILabel* statusRows = (UILabel*)[_downloadPanel viewWithTag:1720];
-    statusRows.frame = CGRectMake(pad, actionY, innerW, MAX(1.0, controlsY - 40.0 * scale - actionY));
-    [self refreshStatusRows:statusRows width:innerW scale:scale];
-
-    // Not installed: the panel is the install page and the left column shows the steps.
-    const BOOL installed = !_playButton.hidden;
-    const BOOL busy = g_installing.load() || g_importingDisc.load() || _downloadManager.isRunning || _downloadManager.isPaused;
-    ((UILabel*)[_downloadPanel viewWithTag:1710]).text = installed ? PESTr(@"สถานะเกม") : PESTr(@"เลือกวิธีใส่เกม");
-    _downloadInfo.text = installed ? PESTr(@"ISO ของคุณเองผ่านแอป Files")
-                                   : PESTr(@"ISO ไฟล์เดียว หรือไฟล์ที่หั่นเป็นหลายส่วน (เช่น Game18-1…5)");
+    PESStatusList* statusRows = (PESStatusList*)[_downloadPanel viewWithTag:1720];
+    statusRows.frame = CGRectMake(pad, actionY, innerW, MAX(1.0, (busy ? controlsY - 38.0 * scale : panelH - 8.0 * scale) - actionY));
     statusRows.hidden = !installed;
+    [self refreshStatusRows:statusRows scale:scale];
+
+    // Not installed: the card is the install page and the left column shows the steps.
     {
         UILabel* orLabel = (UILabel*)[_downloadPanel viewWithTag:1721];
         UILabel* linkHint = (UILabel*)[_downloadPanel viewWithTag:1722];
@@ -3146,34 +3133,40 @@ static NSString* PESOnlineAccount()
             if ([v isKindOfClass:UIControl.class]) ((UIControl*)v).enabled = !busy;
             v.alpha = busy ? 0.45 : 1.0;
         }
-        const CGFloat rowH = (compact ? 34.0 : 40.0) * scale;
-        CGFloat y = actionY;
-        _pickISOButton.frame = CGRectMake(pad, y, innerW, rowH + 6.0 * scale);
-        _pickISOButton.titleLabel.font = [UIFont systemFontOfSize:MAX(12.0, 15.0 * scale) weight:UIFontWeightHeavy];
-        _pickISOButton.layer.cornerRadius = 12.0 * scale;
-        y = CGRectGetMaxY(_pickISOButton.frame) + 8.0 * scale;
+        if (busy) linkHint.hidden = _airdropButton.hidden = YES;   // the download's bar is there
+        const CGFloat rowH = (compact ? 34.0 : 38.0) * scale;
+        y = actionY;
+        _pickISOButton.frame = CGRectMake(pad, y, innerW, rowH + 4.0 * scale);
+        _pickISOButton.titleLabel.font = [UIFont systemFontOfSize:MAX(12.0, 14.5 * scale) weight:UIFontWeightBold];
+        PESSymbolSize(_pickISOButton, MAX(11.0, 13.5 * scale));
+        _pickISOButton.layer.cornerRadius = _pickISOButton.frame.size.height / 2.0;
+        y = CGRectGetMaxY(_pickISOButton.frame) + 7.0 * scale;
         orLabel.font = [UIFont systemFontOfSize:MAX(9.0, 11.0 * scale) weight:UIFontWeightSemibold];
         orLabel.frame = CGRectMake(pad, y, innerW, 15.0 * scale);
         y = CGRectGetMaxY(orLabel.frame) + 5.0 * scale;
         const CGFloat goW = 84.0 * scale;
         _linkField.frame = CGRectMake(pad, y, innerW - goW - 7.0 * scale, rowH);
         _linkField.font = [UIFont systemFontOfSize:MAX(10.0, 12.0 * scale)];
+        _linkField.layer.cornerRadius = rowH / 2.0;
         _linkGoButton.frame = CGRectMake(pad + innerW - goW, y, goW, rowH);
         _linkGoButton.titleLabel.font = [UIFont systemFontOfSize:MAX(10.0, 13.0 * scale) weight:UIFontWeightBold];
+        _linkGoButton.layer.cornerRadius = rowH / 2.0;
         y = CGRectGetMaxY(_linkField.frame) + 4.0 * scale;
         linkHint.font = [UIFont systemFontOfSize:MAX(8.0, 10.0 * scale)];
         linkHint.frame = CGRectMake(pad, y, innerW, 14.0 * scale);
-        y = CGRectGetMaxY(linkHint.frame) + 8.0 * scale;
+        y = CGRectGetMaxY(linkHint.frame) + 7.0 * scale;
         _airdropButton.frame = CGRectMake(pad, y, innerW, rowH - 4.0 * scale);
-        _airdropButton.titleLabel.font = [UIFont systemFontOfSize:MAX(9.0, 11.5 * scale) weight:UIFontWeightSemibold];
+        _airdropButton.titleLabel.font = [UIFont systemFontOfSize:MAX(9.0, 11.0 * scale) weight:UIFontWeightSemibold];
         _airdropButton.titleLabel.adjustsFontSizeToFitWidth = YES;
-        _airdropButton.layer.cornerRadius = 10.0 * scale;
+        _airdropButton.titleLabel.minimumScaleFactor = 0.7;
+        PESSymbolSize(_airdropButton, MAX(9.0, 11.0 * scale));
+        _airdropButton.layer.cornerRadius = (rowH - 4.0 * scale) / 2.0;
     }
     UILabel* steps = (UILabel*)[_launcher viewWithTag:1730];
     steps.hidden = installed;
     if (!installed)
     {
-        const CGFloat stepsTop = CGRectGetMaxY(((UILabel*)[_launcher viewWithTag:1702]).frame) + 18.0 * scale;
+        const CGFloat stepsTop = CGRectGetMaxY(mem.frame) + 8.0 * scale;
         steps.frame = CGRectMake(CGRectGetMinX(_playButton.frame), stepsTop, CGRectGetWidth(_playButton.frame) * 1.3,
                                  MAX(1.0, CGRectGetMinY(_settingsButton.frame) - stepsTop - 8.0 * scale));
         const BOOL found = !FindDiscImage().empty();
@@ -3181,7 +3174,7 @@ static NSString* PESOnlineAccount()
         NSArray<NSString*>* names = @[PESTr(@"ได้รับไฟล์เกม"), PESTr(@"ตรวจรุ่น default.xex"), PESTr(@"แตกไฟล์เกม"), PESTr(@"พร้อมเล่น")];
         NSMutableAttributedString* text = [NSMutableAttributedString new];
         NSMutableParagraphStyle* para = [NSMutableParagraphStyle new];
-        para.paragraphSpacing = 8.0 * scale;
+        para.paragraphSpacing = 5.0 * scale;
         UIFont* font = [UIFont systemFontOfSize:MAX(11.0, 13.5 * scale) weight:UIFontWeightSemibold];
         for (NSUInteger i = 0; i < names.count; i++)
         {
@@ -3192,7 +3185,7 @@ static NSString* PESOnlineAccount()
             [text appendAttributedString:[[NSAttributedString alloc]
                 initWithString:[NSString stringWithFormat:@"%@  %d. %@", mark, n, names[i]]
                 attributes:@{NSFontAttributeName: font,
-                             NSForegroundColorAttributeName: (done || now) ? (done ? PESLime() : UIColor.whiteColor)
+                             NSForegroundColorAttributeName: (done || now) ? (done ? PESGood() : UIColor.whiteColor)
                                                                           : [UIColor colorWithWhite:1 alpha:0.45]}]];
         }
         [text addAttribute:NSParagraphStyleAttributeName value:para range:NSMakeRange(0, text.length)];
@@ -3203,17 +3196,33 @@ static NSString* PESOnlineAccount()
     _modsButton.frame = CGRectZero;
 }
 
-// One line per check, value right-aligned: xex, CPKs, saves, picture, controller.
-- (void)refreshStatusRows:(UILabel*)label width:(CGFloat)width scale:(CGFloat)scale
+// A download, an install, or the pieces of a disc being copied: the card then shows its bar.
+- (BOOL)transferBusy
 {
-    if (!label) return;
-    // Layout runs often (settings, rotation, polls): rebuild the rows at most once a second,
-    // and only replace the text when it changed, so the card does not redraw for nothing.
+    return g_installing.load() || g_importingDisc.load() || _downloadManager.isRunning || _downloadManager.isPaused ||
+           (_transferSeen > 0 && CACurrentMediaTime() - _transferSeen < 3.0);
+}
+
+// Called at every tick of the launcher: does nothing until the answer changes.
+- (void)refreshTransferControls
+{
+    const BOOL idle = ![self transferBusy];
+    const BOOL changed = _pauseButton.hidden != idle;
+    for (UIView* v in @[_pauseButton, _resumeButton, _cancelButton, _downloadProgress, _downloadStatus])
+        if (v.hidden != idle) v.hidden = idle;
+    if (changed) [self.view setNeedsLayout];
+}
+
+// One line per check, value at the right end: xex, CPKs, saves, picture, controller, key.
+- (void)refreshStatusRows:(PESStatusList*)list scale:(CGFloat)scale
+{
+    if (!list || list.hidden) return;
+    // Layout runs often (settings, rotation, polls): look at the files at most once a second.
     static CFAbsoluteTime last = 0;
-    static CGFloat lastWidth = 0;
+    static CGFloat lastScale = 0;
     const CFAbsoluteTime t = CFAbsoluteTimeGetCurrent();
-    if (t - last < 1.0 && width == lastWidth && label.attributedText.length) return;
-    last = t; lastWidth = width;
+    if (t - last < 1.0 && scale == lastScale) return;
+    last = t; lastScale = scale;
     NSFileManager* fm = NSFileManager.defaultManager;
     NSString* root = [NSString stringWithUTF8String:g_gameFolder.c_str()];
     NSUInteger cpk = 0; BOOL hasXex = NO;
@@ -3231,32 +3240,17 @@ static NSString* PESOnlineAccount()
     const BOOL pad = GCController.controllers.count > 0;
     const BOOL hasKey = PESHasValidKey(nil, nil);
 
-    UIColor* lime = PESLime();
-    UIColor* plain = [UIColor colorWithWhite:0.92 alpha:1];
-    UIColor* dim = [UIColor colorWithRed:0.74 green:0.80 blue:0.87 alpha:1];
-    NSArray* rows = @[
-        @[@"default.xex", hasXex ? PESTr(@"✓ พบแล้ว") : PESTr(@"ยังไม่พบ"), hasXex ? lime : dim],
-        @[PESTr(@"ไฟล์ CPK"), cpk ? [NSString stringWithFormat:PESTr(@"%lu ไฟล์"), (unsigned long)cpk] : PESTr(@"ยังไม่พบ"), cpk ? lime : dim],
-        @[PESTr(@"เซฟเกม"), hasSaves ? PESTr(@"มีเซฟ") : PESTr(@"ยังไม่มี"), hasSaves ? lime : dim],
-        @[PESTr(@"ความละเอียด"), [NSString stringWithFormat:@"%@ · %@ fps", resName, rate], plain],
-        @[PESTr(@"จอย"), pad ? PESTr(@"เชื่อมต่อแล้ว") : PESTr(@"ไม่ได้เชื่อมต่อ"), pad ? lime : dim],
-        @[PESTr(@"กุญแจ"), hasKey ? PESTr(@"✓ ใช้ได้") : PESTr(@"ยังไม่มี"), hasKey ? lime : dim],
-    ];
-    NSMutableParagraphStyle* para = [NSMutableParagraphStyle new];
-    para.tabStops = @[[[NSTextTab alloc] initWithTextAlignment:NSTextAlignmentRight location:width options:@{}]];
-    para.paragraphSpacing = 9.0 * scale;
-    UIFont* font = [UIFont systemFontOfSize:MAX(10.0, 12.5 * scale) weight:UIFontWeightMedium];
-    UIFont* bold = [UIFont systemFontOfSize:MAX(10.0, 12.5 * scale) weight:UIFontWeightBold];
-    NSMutableAttributedString* text = [NSMutableAttributedString new];
-    for (NSArray* row in rows) {
-        if (text.length) [text appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n"]];
-        [text appendAttributedString:[[NSAttributedString alloc] initWithString:[row[0] stringByAppendingString:@"\t"]
-            attributes:@{NSFontAttributeName: font, NSForegroundColorAttributeName: plain}]];
-        [text appendAttributedString:[[NSAttributedString alloc] initWithString:row[1]
-            attributes:@{NSFontAttributeName: bold, NSForegroundColorAttributeName: row[2]}]];
-    }
-    [text addAttribute:NSParagraphStyleAttributeName value:para range:NSMakeRange(0, text.length)];
-    if (![label.attributedText isEqualToAttributedString:text]) label.attributedText = text;
+    UIColor* good = PESGood();
+    UIColor* plain = [UIColor colorWithWhite:0.96 alpha:1];
+    UIColor* dim = [UIColor colorWithWhite:1 alpha:0.5];
+    [list show:@[
+        @[@"checkmark.seal", @"default.xex", hasXex ? PESPlain(PESTr(@"✓ พบแล้ว")) : PESTr(@"ยังไม่พบ"), hasXex ? good : dim],
+        @[@"shippingbox", PESTr(@"ไฟล์ CPK"), cpk ? [NSString stringWithFormat:PESTr(@"%lu ไฟล์"), (unsigned long)cpk] : PESTr(@"ยังไม่พบ"), cpk ? good : dim],
+        @[@"square.and.arrow.down", PESTr(@"เซฟเกม"), hasSaves ? PESTr(@"มีเซฟ") : PESTr(@"ยังไม่มี"), hasSaves ? good : dim],
+        @[@"tv", PESTr(@"ความละเอียด"), [NSString stringWithFormat:@"%@ · %@ fps", resName, rate], plain],
+        @[@"gamecontroller", PESTr(@"จอย"), pad ? PESTr(@"เชื่อมต่อแล้ว") : PESTr(@"ไม่ได้เชื่อมต่อ"), pad ? good : dim],
+        @[@"key", PESTr(@"กุญแจ"), hasKey ? PESPlain(PESTr(@"✓ ใช้ได้")) : PESTr(@"ยังไม่มี"), hasKey ? good : dim],
+    ] scale:scale];
 }
 
 - (void)downloadOwnLink
@@ -3306,7 +3300,7 @@ static NSString* PESOnlineAccount()
             if ([code isEqualToString:PESEnglish() ? @"en" : @"th"]) return;
             [NSUserDefaults.standardUserDefaults setObject:code forKey:@"app_language"];
             [NSUserDefaults.standardUserDefaults synchronize];
-            [self->_langButton setTitle:PESEnglish() ? @"🌐 EN ▾" : @"🌐 TH ▾" forState:UIControlStateNormal];
+            [self->_langButton setTitle:PESEnglish() ? @"English" : @"ภาษาไทย" forState:UIControlStateNormal];
             const bool busy = g_installing.load() || self->_downloadManager.isRunning;
             UIAlertController* done = [UIAlertController alertControllerWithTitle:PESTr(@"เปลี่ยนภาษาแล้ว")
                 message:busy ? PESTr(@"บางหน้าจะเปลี่ยนภาษาหลังเปิดแอพใหม่")
@@ -3323,36 +3317,36 @@ static NSString* PESOnlineAccount()
     [self presentViewController:sheet animated:YES completion:nil];
 }
 
+// The launcher's own buttons: a sheet of glass that gives a little under the finger.
 - (void)styleGlassButton:(UIButton*)button
 {
     [button setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-    button.backgroundColor = [UIColor colorWithWhite:1 alpha:0.12];
-    button.layer.cornerRadius = 11;
-    button.layer.borderWidth = 1;
-    button.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.22].CGColor;
-    button.layer.shadowOpacity = 0;
-    button.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
     button.adjustsImageWhenHighlighted = NO;
+    PESGlass(button, nil);
+    [button addTarget:self action:@selector(launcherButtonDown:) forControlEvents:UIControlEventTouchDown];
+    [button addTarget:self action:@selector(launcherButtonUp:)
+     forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
 }
 
 - (void)stylePlayButton:(UIButton*)button
 {
-    [button setTitleColor:[UIColor colorWithRed:0.0 green:0.40 blue:0.13 alpha:1] forState:UIControlStateNormal];
-    button.backgroundColor = PESLime();
-    button.layer.cornerRadius = 14;
-    button.layer.borderWidth = 0;
-    button.layer.shadowColor = PESLime().CGColor;
-    button.layer.shadowOpacity = 0.45;
-    button.layer.shadowRadius = 15;
-    button.layer.shadowOffset = CGSizeZero;
-    button.titleLabel.font = [UIFont systemFontOfSize:20 weight:UIFontWeightHeavy];
+    [self styleGlassButton:button];
+    [button setTitleColor:PESInk() forState:UIControlStateNormal];
+    PESGlass(button, [PESLime() colorWithAlphaComponent:0.92]);
+}
+
+// On the card, which is glass itself: a plain light fill, as glass does not go on glass.
+- (void)stylePanelButton:(UIButton*)button
+{
+    [button setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    button.backgroundColor = [UIColor colorWithWhite:1 alpha:0.12];
     button.adjustsImageWhenHighlighted = NO;
 }
+
 - (void)launcherButtonDown:(UIButton*)button
 {
     [UIView animateWithDuration:0.09 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
-        button.transform = CGAffineTransformMakeScale(0.975, 0.94);
-        button.alpha = 0.82;
+        button.transform = CGAffineTransformMakeScale(0.96, 0.96);
     } completion:nil];
 }
 
@@ -3360,8 +3354,10 @@ static NSString* PESOnlineAccount()
 {
     [UIView animateWithDuration:0.22 delay:0 usingSpringWithDamping:0.52 initialSpringVelocity:0.7 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
         button.transform = CGAffineTransformIdentity;
-        button.alpha = 1.0;
-    } completion:nil];
+    } completion:^(BOOL) {
+        // A layout while it was pressed measured it small.
+        [self.view setNeedsLayout];
+    }];
 }
 
 // A 4 GB phone without the increased-memory-limit entitlement is given only
@@ -3402,22 +3398,19 @@ static NSString* PESOnlineAccount()
     [self presentViewController:a animated:YES completion:nil];
 }
 
-- (void)refreshMemoryBadge:(UILabel*)mem
+- (void)refreshMemoryBadge:(UIButton*)mem
 {
-    if (!mem) mem = (UILabel*)[_launcher viewWithTag:1705];
+    if (!mem) mem = (UIButton*)[_launcher viewWithTag:1705];
     if (!mem) return;
     const uint32_t allowedMB = android::perf::AvailableMemoryMB();
     const uint32_t totalMB = android::perf::TotalMemoryMB();
-    if ([self memoryIsUnlocked])
-    {
-        mem.text = [NSString stringWithFormat:PESTr(@"🔓 เพิ่มแรมแล้ว · %u MB"), allowedMB];
-        mem.textColor = [UIColor colorWithRed:0.35 green:1.0 blue:0.55 alpha:0.95];
-    }
-    else
-    {
-        mem.text = [NSString stringWithFormat:PESTr(@"🔒 ยังไม่เพิ่มแรม (เสี่ยงเด้ง) · %u/%u MB · แตะ"), allowedMB, totalMB];
-        mem.textColor = [UIColor colorWithRed:1.0 green:0.72 blue:0.25 alpha:0.98];
-    }
+    const BOOL ok = [self memoryIsUnlocked];
+    UIColor* colour = ok ? PESGood() : [UIColor colorWithRed:1.0 green:0.76 blue:0.36 alpha:1];
+    [mem setTitle:PESPlain(ok ? [NSString stringWithFormat:PESTr(@"🔓 เพิ่มแรมแล้ว · %u MB"), allowedMB]
+                              : [NSString stringWithFormat:PESTr(@"🔒 ยังไม่เพิ่มแรม (เสี่ยงเด้ง) · %u/%u MB · แตะ"), allowedMB, totalMB])
+         forState:UIControlStateNormal];
+    [mem setTitleColor:colour forState:UIControlStateNormal];
+    PESSymbol(mem, ok ? @"lock.open" : @"lock", colour);
 }
 
 - (void)showMemoryInfo
@@ -3442,7 +3435,8 @@ static NSString* PESOnlineAccount()
 
 - (void)styleLauncherButton:(UIButton*)button primary:(BOOL)primary
 {
-    if (primary) [self stylePlayButton:button]; else [self styleGlassButton:button];
+    [self stylePanelButton:button];
+    if (primary) button.backgroundColor = [PESLime() colorWithAlphaComponent:0.25];
 }
 
 // --- Launcher background music ----------------------------------------------
@@ -3452,8 +3446,9 @@ static NSString* PESOnlineAccount()
 // beside PLAY plays and stops it and is remembered in launcher_music.
 - (void)refreshMusicButton
 {
-    [_musicButton setTitle:_launcherMusic.playing ? PESTr(@"⏸  หยุดเพลง") : PESTr(@"🎵  เล่นเพลง")
-                  forState:UIControlStateNormal];
+    const BOOL playing = _launcherMusic.playing;
+    PESSymbol(_musicButton, playing ? @"pause.fill" : @"music.note", PESLime());
+    _musicButton.accessibilityLabel = PESPlain(playing ? PESTr(@"⏸  หยุดเพลง") : PESTr(@"🎵  เล่นเพลง"));
 }
 
 - (void)musicTapped
@@ -3957,7 +3952,7 @@ static void PESModsTakeStock(bool atStart)
     page.modalPresentationStyle = UIModalPresentationOverFullScreen;
     page.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
     page.view.opaque = YES;
-    page.view.backgroundColor = PESThemeBG();
+    PESGlassPage(page.view, _poster.image);
     UIStackView* root = [UIStackView new];
     root.axis = UILayoutConstraintAxisVertical; root.spacing = 12; root.translatesAutoresizingMaskIntoConstraints = NO;
     [page.view addSubview:root];
@@ -3996,7 +3991,7 @@ static void PESModsTakeStock(bool atStart)
         button.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
         button.contentEdgeInsets = UIEdgeInsetsMake(14, 16, 14, 16);
         button.backgroundColor = PESCardBG();
-        button.layer.cornerRadius = 13; button.layer.borderWidth = 1;
+        button.layer.cornerRadius = 18; button.layer.borderWidth = 1;
         button.layer.borderColor = PESCardBorder().CGColor;
         [button setTitle:text forState:UIControlStateNormal]; [button setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
         [button addAction:[UIAction actionWithHandler:^(__kindof UIAction* action) {
@@ -4012,7 +4007,7 @@ static void PESModsTakeStock(bool atStart)
     }
     UIButton* close = [UIButton buttonWithType:UIButtonTypeSystem];
     [close setTitle:PESTr(@"ปิด") forState:UIControlStateNormal]; [close setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-    PESStyleClose(close); close.layer.cornerRadius = 11;
+    PESStyleClose(close);
     [close.heightAnchor constraintEqualToConstant:48].active = YES;
     [close addAction:[UIAction actionWithHandler:^(__kindof UIAction* action) {
         [page dismissViewControllerAnimated:YES completion:nil];
@@ -4047,7 +4042,7 @@ static void PESModsTakeStock(bool atStart)
     page.modalPresentationStyle = UIModalPresentationOverFullScreen;
     page.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
     page.view.opaque = YES;
-    page.view.backgroundColor = PESThemeBG();
+    PESGlassPage(page.view, _poster.image);
     UIStackView* root = [UIStackView new]; root.axis = UILayoutConstraintAxisVertical; root.spacing = 12;
     root.translatesAutoresizingMaskIntoConstraints = NO; [page.view addSubview:root];
     [NSLayoutConstraint activateConstraints:@[
@@ -4069,7 +4064,7 @@ static void PESModsTakeStock(bool atStart)
         [download setTitle:[NSString stringWithFormat:@"⬇  %@\n%@", savePatch[@"name"],
             [savePatch[@"desc"] isKindOfClass:NSString.class] ? savePatch[@"desc"] : PESTr(@"ดาวน์โหลดแล้วติดตั้งให้อัตโนมัติ")] forState:UIControlStateNormal];
         [download setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-        download.backgroundColor = PESCardBG(); download.layer.cornerRadius = 13;
+        download.backgroundColor = PESCardBG(); download.layer.cornerRadius = 18;
         download.layer.borderWidth = 1; download.layer.borderColor = PESCardBorder().CGColor;
         [download.heightAnchor constraintGreaterThanOrEqualToConstant:76].active = YES;
         // Keep the original save file name (e.g. EDIT00000000): ImportPatches derives
@@ -4088,7 +4083,7 @@ static void PESModsTakeStock(bool atStart)
     UIButton* local = [UIButton buttonWithType:UIButtonTypeSystem];
     [local setTitle:PESTr(@"เลือกไฟล์เซฟจากแอป Files") forState:UIControlStateNormal];
     [local setTitleColor:UIColor.whiteColor forState:UIControlStateNormal]; local.backgroundColor = PESCardBG(); local.layer.borderWidth = 1; local.layer.borderColor = PESCardBorder().CGColor;
-    local.layer.cornerRadius = 11; [local.heightAnchor constraintEqualToConstant:48].active = YES;
+    local.layer.cornerRadius = 24; [local.heightAnchor constraintEqualToConstant:48].active = YES;
     [local addAction:[UIAction actionWithHandler:^(__kindof UIAction* action) {
         [page dismissViewControllerAnimated:YES completion:^{ [self chooseSaves]; }];
     }] forControlEvents:UIControlEventTouchUpInside];
@@ -4096,7 +4091,7 @@ static void PESModsTakeStock(bool atStart)
     UIButton* cloud = [UIButton buttonWithType:UIButtonTypeSystem];
     [cloud setTitle:PESTr(@"☁️  สำรอง / กู้เซฟบนคลาวด์") forState:UIControlStateNormal];
     [cloud setTitleColor:UIColor.whiteColor forState:UIControlStateNormal]; cloud.backgroundColor = PESCardBG(); cloud.layer.borderWidth = 1; cloud.layer.borderColor = PESCardBorder().CGColor;
-    cloud.layer.cornerRadius = 11; [cloud.heightAnchor constraintEqualToConstant:48].active = YES;
+    cloud.layer.cornerRadius = 24; [cloud.heightAnchor constraintEqualToConstant:48].active = YES;
     [cloud addAction:[UIAction actionWithHandler:^(__kindof UIAction* action) {
         [page dismissViewControllerAnimated:YES completion:^{
             NSString* server = self->_statsURL.length ? self->_statsURL : [NSUserDefaults.standardUserDefaults stringForKey:@"stats_url"];
@@ -4106,7 +4101,7 @@ static void PESModsTakeStock(bool atStart)
     }] forControlEvents:UIControlEventTouchUpInside];
     [root addArrangedSubview:cloud];
     UIButton* close = [UIButton buttonWithType:UIButtonTypeSystem];
-    [close setTitle:PESTr(@"ปิด") forState:UIControlStateNormal]; [close setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    [close setTitle:PESTr(@"ปิด") forState:UIControlStateNormal]; PESStyleClose(close);
     [close.heightAnchor constraintEqualToConstant:44].active = YES;
     [close addAction:[UIAction actionWithHandler:^(__kindof UIAction* action) {
         [page dismissViewControllerAnimated:YES completion:nil];
@@ -5251,7 +5246,7 @@ static NSString* PESSizeText(unsigned long long n)
     UIViewController* page = [UIViewController new];
     page.modalPresentationStyle = UIModalPresentationOverFullScreen;
     page.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
-    page.view.backgroundColor = PESThemeBG(); page.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    PESGlassPage(page.view, _poster.image); page.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     const CGFloat scale = MIN(1.12, MAX(0.86, MIN(self.view.bounds.size.width, self.view.bounds.size.height) / 390.0));
     _settingsController = page;
     UIStackView* root = [UIStackView new];
@@ -5289,7 +5284,7 @@ static NSString* PESSizeText(unsigned long long n)
     for (NSDictionary* category in categories) {
         UILabel* section = [UILabel new]; section.text = category[@"title"];
         section.font = [UIFont systemFontOfSize:17 * scale weight:UIFontWeightBold];
-        section.textColor = [UIColor colorWithRed:0.12 green:0.42 blue:0.78 alpha:1];
+        section.textColor = PESLime();
         [rows addArrangedSubview:section];
         for (NSDictionary* item in [self launcherSettingItemsForCategory:category[@"key"]]) {
             id current = [NSUserDefaults.standardUserDefaults objectForKey:item[@"key"]];
@@ -5300,7 +5295,7 @@ static NSString* PESSizeText(unsigned long long n)
             button.accessibilityIdentifier = item[@"key"];
             button.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
             button.backgroundColor = PESCardBG();
-            button.layer.cornerRadius = 9;
+            button.layer.cornerRadius = 15;
             button.contentEdgeInsets = UIEdgeInsetsMake(8 * scale, 12, 8 * scale, 12);
             button.titleLabel.numberOfLines = 2;
             button.titleLabel.font = [UIFont systemFontOfSize:14 * scale weight:UIFontWeightMedium];
@@ -5355,7 +5350,7 @@ static NSString* PESSizeText(unsigned long long n)
     [close setTitle:PESTr(@"ปิด") forState:UIControlStateNormal];
     [close setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
     PESStyleClose(close);
-    close.layer.cornerRadius = 10;
+    [close.heightAnchor constraintEqualToConstant:42].active = YES;
     [close addAction:[UIAction actionWithHandler:^(__kindof UIAction* action) {
         [page dismissViewControllerAnimated:YES completion:nil];
     }] forControlEvents:UIControlEventTouchUpInside];
@@ -5482,7 +5477,7 @@ static NSString* PESSizeText(unsigned long long n)
     UIViewController* page = [UIViewController new];
     page.modalPresentationStyle = UIModalPresentationOverFullScreen;
     page.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
-    page.view.backgroundColor = PESThemeBG(); page.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    PESGlassPage(page.view, _poster.image); page.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     const CGFloat shortSide = MIN(self.view.bounds.size.width, self.view.bounds.size.height);
     const CGFloat uiScale = MIN(1.12, MAX(0.86, shortSide / 390.0)); _settingsController = page;
     UIStackView* root = [[UIStackView alloc] initWithFrame:CGRectZero];
@@ -5520,7 +5515,7 @@ static NSString* PESSizeText(unsigned long long n)
         for (NSDictionary* option in item[@"options"]) if (current && [current isEqual:option[@"value"]]) { valueTitle = option[@"title"]; break; }
         UIButton* row = [UIButton buttonWithType:UIButtonTypeSystem];
         row.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
-        row.backgroundColor = PESCardBG(); row.layer.cornerRadius = 10;
+        row.backgroundColor = PESCardBG(); row.layer.cornerRadius = 15;
         row.contentEdgeInsets = UIEdgeInsetsMake(10 * uiScale, 12 * uiScale, 10 * uiScale, 12 * uiScale);
         [row setTitle:[NSString stringWithFormat:@"%@\n%@", item[@"title"], valueTitle] forState:UIControlStateNormal];
         [row setTitleColor:UIColor.labelColor forState:UIControlStateNormal];
@@ -5548,7 +5543,8 @@ static NSString* PESSizeText(unsigned long long n)
         [rows addArrangedSubview:row]; [row.heightAnchor constraintGreaterThanOrEqualToConstant:54 * uiScale].active = YES;
     }
     UIButton* close = [UIButton buttonWithType:UIButtonTypeSystem];
-    [close setTitle:PESTr(@"ปิด") forState:UIControlStateNormal]; [close setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    [close setTitle:PESTr(@"ปิด") forState:UIControlStateNormal]; PESStyleClose(close);
+    [close.heightAnchor constraintEqualToConstant:42].active = YES;
     [close addAction:[UIAction actionWithHandler:^(__kindof UIAction* action) { [page dismissViewControllerAnimated:YES completion:nil]; }] forControlEvents:UIControlEventTouchUpInside];
     [root addArrangedSubview:close];
     [self presentViewController:page animated:!_swappingPage completion:nil];
@@ -5594,7 +5590,7 @@ static NSString* PESSizeText(unsigned long long n)
     UIViewController* page = [UIViewController new];
     page.modalPresentationStyle = UIModalPresentationOverFullScreen;
     page.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
-    page.view.backgroundColor = PESThemeBG(); page.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    PESGlassPage(page.view, _poster.image); page.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     const CGFloat shortSide = MIN(self.view.bounds.size.width, self.view.bounds.size.height);
     const CGFloat uiScale = MIN(1.12, MAX(0.86, shortSide / 390.0));
     _settingsController = page;
@@ -5640,7 +5636,7 @@ static NSString* PESSizeText(unsigned long long n)
         UIButton* row = [UIButton buttonWithType:UIButtonTypeSystem];
         row.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
         row.backgroundColor = selected ? [PESLime() colorWithAlphaComponent:0.22] : [UIColor colorWithWhite:1 alpha:0.07];
-        row.layer.cornerRadius = 11; row.contentEdgeInsets = UIEdgeInsetsMake(12 * uiScale, 14 * uiScale, 12 * uiScale, 14 * uiScale);
+        row.layer.cornerRadius = 16; row.contentEdgeInsets = UIEdgeInsetsMake(12 * uiScale, 14 * uiScale, 12 * uiScale, 14 * uiScale);
         [row setTitle:[NSString stringWithFormat:@"%@  %@", selected ? @"✓" : @"○", option[@"title"]] forState:UIControlStateNormal];
         [row setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
         row.titleLabel.font = [UIFont systemFontOfSize:17 * uiScale weight:selected ? UIFontWeightBold : UIFontWeightMedium];
@@ -5652,7 +5648,8 @@ static NSString* PESSizeText(unsigned long long n)
         [rows addArrangedSubview:row]; [row.heightAnchor constraintGreaterThanOrEqualToConstant:54 * uiScale].active = YES;
     }
     UIButton* close = [UIButton buttonWithType:UIButtonTypeSystem];
-    [close setTitle:PESTr(@"ปิด") forState:UIControlStateNormal]; [close setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    [close setTitle:PESTr(@"ปิด") forState:UIControlStateNormal]; PESStyleClose(close);
+    [close.heightAnchor constraintEqualToConstant:42].active = YES;
     [close addAction:[UIAction actionWithHandler:^(__kindof UIAction* action) {
         [page dismissViewControllerAnimated:YES completion:nil];
     }] forControlEvents:UIControlEventTouchUpInside];
@@ -5893,7 +5890,8 @@ static NSString* PESSizeText(unsigned long long n)
                               : [NSString stringWithFormat:PESTr(@"❤️ ให้กำลังใจคนทำ · %ld"), hearts];
     [_heartButton setTitle:title forState:UIControlStateNormal];
     _heartButton.hidden = NO;
-    _playersLabel.text = players > 0 ? [NSString stringWithFormat:PESTr(@"👥 ผู้เล่น %ld คน"), players] : @"";
+    _playersLabel.text = players > 0 ? PESPlain([NSString stringWithFormat:PESTr(@"👥 ผู้เล่น %ld คน"), players]) : @"";
+    [self.view setNeedsLayout];   // the pill and the bottom line fit their words
 }
 
 // Keeps the 💬 centre inside the safe area; snap pulls it to the nearer side edge.
@@ -6028,7 +6026,7 @@ static NSString* PESSizeText(unsigned long long n)
         _chatBanner.textColor = UIColor.whiteColor;
         _chatBanner.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
         _chatBanner.layer.borderWidth = 1;
-        _chatBanner.layer.borderColor = PESLime().CGColor;
+        _chatBanner.layer.borderColor = PESCardBorder().CGColor;
         _chatBanner.layer.cornerRadius = 14;
         _chatBanner.clipsToBounds = YES;
         _chatBanner.lineBreakMode = NSLineBreakByTruncatingTail;
@@ -6338,10 +6336,8 @@ static NSString* PESSizeText(unsigned long long n)
         if (_updateCheckOverlay) return;
         UIView* host = self.view;
         UIView* box = [[UIView alloc] initWithFrame:CGRectZero];
-        box.backgroundColor = [PESThemeBG() colorWithAlphaComponent:0.95];
-        box.layer.cornerRadius = 16;
-        box.layer.borderWidth = 1.2;
-        box.layer.borderColor = PESCardBorder().CGColor;
+        box.layer.cornerRadius = 26;
+        PESGlassCard(box);
         box.alpha = 0.0;
 
         UIActivityIndicatorView* spin = [[UIActivityIndicatorView alloc]
@@ -6739,8 +6735,8 @@ static NSString* PESSizeText(unsigned long long n)
             _downloadURLButton.hidden = YES;
             if (_playButton.hidden) { _playButton.hidden = NO; [self relayoutSmoothly]; }
             [_waitForFiles invalidate]; _waitForFiles = nil;
-            _status.text = PESTr(@"🟢 ไฟล์เกมพร้อมแล้ว · กด PLAY GAME เพื่อเริ่ม");
-            _status.textColor = [UIColor colorWithRed:0.35 green:1.0 blue:0.48 alpha:1.0];
+            _status.text = PESPlain(PESTr(@"🟢 ไฟล์เกมพร้อมแล้ว · กด PLAY GAME เพื่อเริ่ม"));
+            _status.textColor = PESGood();
             _status.hidden = NO;
             [_downloadPanel bringSubviewToFront:_status];
             return;
@@ -6857,7 +6853,7 @@ static NSString* PESSizeText(unsigned long long n)
     // This runs on every poll while no game is found: relayout only when PLAY changes,
     // or the launcher is redrawn twice a second and flickers.
     if (!_playButton.hidden) { _playButton.hidden = YES; [self relayoutSmoothly]; }
-    _status.text = PESTr(@"🔴 ตรวจไม่พบไฟล์เกม · เลือกดาวน์โหลดหรือนำเข้า ISO");
+    _status.text = PESPlain(PESTr(@"🔴 ตรวจไม่พบไฟล์เกม · เลือกดาวน์โหลดหรือนำเข้า ISO"));
     _status.textColor = UIColor.whiteColor;
     _status.hidden = NO;
     [_downloadPanel bringSubviewToFront:_status];
@@ -6947,6 +6943,7 @@ static NSString* PESSizeText(unsigned long long n)
     }
     if (g_started.load()) [self trackMatchSummary];
     if (_statusGone) return;
+    [self refreshTransferControls];
     const std::string status = android::Status();
     if (status.rfind("Game frame ready:", 0) == 0)
     {

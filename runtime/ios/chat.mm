@@ -15,11 +15,12 @@
 // a spammer (chat_bans) and to hold each device to one message every 3 s.
 #import "chat.h"
 #import "lang.h"
+#import "glass.h"
 #import <UserNotifications/UserNotifications.h>
 
 namespace
 {
-    UIColor* Lime() { return [UIColor colorWithRed:0.776 green:1.0 blue:0.239 alpha:1]; }
+    UIColor* Lime() { return PESAccent(); }
     NSString* const kNameKey = @"chat_name";
     NSString* const kAdminKey = @"chat_admin_key";
     UIColor* DevRed() { return [UIColor colorWithRed:1.0 green:0.27 blue:0.27 alpha:1]; }
@@ -111,7 +112,7 @@ NSData* PESPhotoJPEG(UIImage* image, CGFloat maxSide, NSUInteger maxBytes)
 - (void)viewDidLoad
 {
     [super viewDidLoad];
-    self.view.backgroundColor = [UIColor colorWithWhite:0 alpha:_overGame ? 0.0 : 0.55];
+    self.view.backgroundColor = [UIColor colorWithWhite:0 alpha:_overGame ? 0.0 : 0.4];
     if (_overGame) {   // a tap on the picture closes the panel
         UIButton* outside = [UIButton buttonWithType:UIButtonTypeCustom];
         outside.frame = self.view.bounds;
@@ -122,16 +123,17 @@ NSData* PESPhotoJPEG(UIImage* image, CGFloat maxSide, NSUInteger maxBytes)
 
     UIView* card = [UIView new];
     card.translatesAutoresizingMaskIntoConstraints = NO;
-    card.backgroundColor = [UIColor colorWithRed:0.07 green:0.09 blue:0.08 alpha:0.97];
-    card.layer.cornerRadius = 18;
-    card.layer.borderWidth = 1;
-    card.layer.borderColor = [Lime() colorWithAlphaComponent:0.4].CGColor;
-    if (_overGame) card.backgroundColor = [card.backgroundColor colorWithAlphaComponent:0.88];
+    card.layer.cornerRadius = _overGame ? 22 : 28;
+    if (_overGame) {   // a plain colour: live glass over the game would cost frames
+        card.backgroundColor = [UIColor colorWithRed:0.05 green:0.08 blue:0.09 alpha:0.88];
+        card.layer.borderWidth = 1;
+        card.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.18].CGColor;
+    } else PESGlassCard(card);
     [self.view addSubview:card];
 
     UILabel* title = [UILabel new];
     title.translatesAutoresizingMaskIntoConstraints = NO;
-    title.text = PESTr(@"💬 แชทผู้เล่น");
+    title.text = PESPlain(PESTr(@"💬 แชทผู้เล่น"));
     title.textColor = UIColor.whiteColor;
     title.font = [UIFont systemFontOfSize:17 weight:UIFontWeightBold];
     title.userInteractionEnabled = YES;
@@ -190,8 +192,8 @@ NSData* PESPhotoJPEG(UIImage* image, CGFloat maxSide, NSUInteger maxBytes)
 
     _replyBar = [UIButton buttonWithType:UIButtonTypeCustom];
     _replyBar.translatesAutoresizingMaskIntoConstraints = NO;
-    _replyBar.backgroundColor = [UIColor colorWithRed:0.14 green:0.16 blue:0.15 alpha:1];
-    _replyBar.layer.cornerRadius = 8;
+    _replyBar.backgroundColor = [UIColor colorWithRed:0.13 green:0.16 blue:0.18 alpha:1];
+    _replyBar.layer.cornerRadius = 12;
     _replyBar.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
     _replyBar.titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     [_replyBar setTitleColor:Lime() forState:UIControlStateNormal];
@@ -204,8 +206,8 @@ NSData* PESPhotoJPEG(UIImage* image, CGFloat maxSide, NSUInteger maxBytes)
     _field.placeholder = PESTr(@"พิมพ์ข้อความ…");
     _field.textColor = UIColor.whiteColor;
     _field.backgroundColor = [UIColor colorWithWhite:1 alpha:0.08];
-    _field.layer.cornerRadius = 10;
-    _field.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 10, 10)];
+    _field.layer.cornerRadius = 19;
+    _field.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 14, 10)];
     _field.leftViewMode = UITextFieldViewModeAlways;
     _field.returnKeyType = UIReturnKeySend;
     _field.delegate = self;
@@ -215,29 +217,29 @@ NSData* PESPhotoJPEG(UIImage* image, CGFloat maxSide, NSUInteger maxBytes)
 
     _photo = [UIButton buttonWithType:UIButtonTypeSystem];
     _photo.translatesAutoresizingMaskIntoConstraints = NO;
-    [_photo setTitle:@"📷" forState:UIControlStateNormal];
-    _photo.titleLabel.font = [UIFont systemFontOfSize:20];
+    PESSymbol(_photo, @"photo", Lime());
+    PESSymbolSize(_photo, 16);
     _photo.backgroundColor = [UIColor colorWithWhite:1 alpha:0.08];
-    _photo.layer.cornerRadius = 10;
+    _photo.layer.cornerRadius = 19;
     [_photo addTarget:self action:@selector(photoTapped) forControlEvents:UIControlEventTouchUpInside];
     [card addSubview:_photo];
 
     _attach = [UIButton buttonWithType:UIButtonTypeSystem];
     _attach.translatesAutoresizingMaskIntoConstraints = NO;
-    [_attach setTitle:@"📎" forState:UIControlStateNormal];
-    _attach.titleLabel.font = [UIFont systemFontOfSize:20];
+    PESSymbol(_attach, @"paperclip", Lime());
+    PESSymbolSize(_attach, 16);
     _attach.backgroundColor = [UIColor colorWithWhite:1 alpha:0.08];
-    _attach.layer.cornerRadius = 10;
+    _attach.layer.cornerRadius = 19;
     [_attach addTarget:self action:@selector(attachTapped) forControlEvents:UIControlEventTouchUpInside];
     [card addSubview:_attach];
 
     _send = [UIButton buttonWithType:UIButtonTypeSystem];
     _send.translatesAutoresizingMaskIntoConstraints = NO;
     [_send setTitle:PESTr(@"ส่ง") forState:UIControlStateNormal];
-    [_send setTitleColor:UIColor.blackColor forState:UIControlStateNormal];
+    [_send setTitleColor:PESInk() forState:UIControlStateNormal];
     _send.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightBold];
     _send.backgroundColor = Lime();
-    _send.layer.cornerRadius = 10;
+    _send.layer.cornerRadius = 19;
     [_send addTarget:self action:@selector(sendTapped) forControlEvents:UIControlEventTouchUpInside];
     [card addSubview:_send];
 
@@ -785,7 +787,8 @@ NSData* PESPhotoJPEG(UIImage* image, CGFloat maxSide, NSUInteger maxBytes)
 // ---- notifications ----------------------------------------------------------------
 - (void)showBell
 {
-    [_bell setTitle:PESChatNotifyOn() ? @"🔔" : @"🔕" forState:UIControlStateNormal];
+    PESSymbol(_bell, PESChatNotifyOn() ? @"bell.fill" : @"bell.slash", Lime());
+    PESSymbolSize(_bell, 15);
 }
 
 - (void)bellTapped
@@ -891,10 +894,10 @@ NSData* PESPhotoJPEG(UIImage* image, CGFloat maxSide, NSUInteger maxBytes)
         [emojiRow addArrangedSubview:b];
     }
     UIView* pill = [UIView new];
-    pill.backgroundColor = [UIColor colorWithRed:0.14 green:0.16 blue:0.15 alpha:1];
+    pill.backgroundColor = [UIColor colorWithRed:0.13 green:0.16 blue:0.18 alpha:1];
     pill.layer.cornerRadius = 30;
     pill.layer.borderWidth = 1;
-    pill.layer.borderColor = [Lime() colorWithAlphaComponent:0.4].CGColor;
+    pill.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.18].CGColor;
     emojiRow.translatesAutoresizingMaskIntoConstraints = NO;
     [pill addSubview:emojiRow];
     [NSLayoutConstraint activateConstraints:@[
@@ -948,8 +951,8 @@ NSData* PESPhotoJPEG(UIImage* image, CGFloat maxSide, NSUInteger maxBytes)
     [b setTitle:title forState:UIControlStateNormal];
     [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
     b.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
-    b.backgroundColor = [UIColor colorWithRed:0.14 green:0.16 blue:0.15 alpha:1];
-    b.layer.cornerRadius = 12;
+    b.backgroundColor = [UIColor colorWithRed:0.13 green:0.16 blue:0.18 alpha:1];
+    b.layer.cornerRadius = 18;
     b.contentEdgeInsets = UIEdgeInsetsMake(9, 18, 9, 18);
     b.tag = row;
     [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
