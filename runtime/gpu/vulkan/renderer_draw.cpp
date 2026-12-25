@@ -958,6 +958,17 @@ void vk::renderer::Draw(const gpu::RegisterFile& r, const DrawCall& call)
         }
     }
 
+    // A frame that has nearly used up its share of the arena goes on in the next slot. Its draws were
+    // left out from here on before: the low-RAM profile's shares are 42 MB, and players' phones filled
+    // them (reports 52, 53). Here, before the draw has begun anything; a resolve does the same at half.
+    if (g.recording && g.arenaUsed > g.arenaSlotBytes - g.arenaSlotBytes / 4)
+    {
+        static std::atomic<uint32_t> told{ 0 };
+        if (const uint32_t n = told++; n < 3 || n % 1000 == 0)
+            LOGI("renderer: a frame used %u of %u KB of arena; it goes on in the next slot (time %u)",
+                 g.arenaUsed / 1024, g.arenaSlotBytes / 1024, n + 1);
+        if (!Submit()) { Skip("no command buffer"); return; }
+    }
     if (!BeginFrame()) { Skip("no command buffer"); return; }
 
     // A colour-and-depth clearing rectangle clears the stencil of the depth image it is drawn into, and

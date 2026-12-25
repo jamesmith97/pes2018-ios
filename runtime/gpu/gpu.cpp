@@ -230,8 +230,9 @@ namespace
             next = (now - next > blank * 4) ? now + blank : next + blank;
 
             g.vblanks++;
-            g_blankCount.fetch_add(1, std::memory_order_relaxed);
-            if (g.vblanks % 600 == 0)
+            // Not g.vblanks, which stays 0 in a release build: this line then came at every
+            // blank and pushed everything else out of a player's log.
+            if ((g_blankCount.fetch_add(1, std::memory_order_relaxed) + 1) % 600 == 0)
             {
                 // Frames the title swapped per 600 blanks: 600 is 60 fps, 300 a
                 // title pacing itself to every second blank (30 fps by design).
