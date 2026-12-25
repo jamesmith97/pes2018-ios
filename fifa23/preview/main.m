@@ -32,7 +32,7 @@ static void done(void) {}
         NSLog(@"controllers: %lu, view: %@", (unsigned long)GCController.controllers.count, NSStringFromCGRect(pad.bounds));
         // The simulator may report a controller, which hides the touch buttons
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-            for (CALayer *l in pad.layer.sublayers) { NSLog(@"layer hidden: %d", l.hidden); l.hidden = NO; }
+            for (CALayer *l in pad.layer.sublayers) { NSLog(@"layer hidden: %d, controllers: %lu", l.hidden, (unsigned long)GCController.controllers.count); l.hidden = NO; }
         });
     } else if (!dm_show_launcher((__bridge void *)self, done)) NSLog(@"no launcher");
 }

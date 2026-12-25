@@ -50,7 +50,7 @@ print(next(t["identifier"] for n in names for t in reversed(types) if t["name"].
   xcrun simctl install "$dev" "$app"
   wait=25 shot "$dev" $kind-play SIMCTL_CHILD_DM_LAUNCHER_PAGE=play
   shot "$dev" $kind-set SIMCTL_CHILD_DM_LAUNCHER_PAGE=set
-  shot "$dev" $kind-files SIMCTL_CHILD_DM_LAUNCHER_PAGE=files SIMCTL_CHILD_PREVIEW_MISSING=1 SIMCTL_CHILD_DM_TITLE_ID=01001C8016B4E000
+  wait=20 shot "$dev" $kind-files SIMCTL_CHILD_DM_LAUNCHER_PAGE=files SIMCTL_CHILD_PREVIEW_MISSING=1 SIMCTL_CHILD_DM_TITLE_ID=01001C8016B4E000
   shot "$dev" $kind-donate SIMCTL_CHILD_DM_LAUNCHER_PAGE=donate
   shot "$dev" $kind-about SIMCTL_CHILD_DM_LAUNCHER_PAGE=about
   shot "$dev" $kind-buttons SIMCTL_CHILD_PREVIEW_PAD=1
