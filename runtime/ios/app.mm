@@ -6089,7 +6089,7 @@ static NSString* PESSizeText(unsigned long long n)
 {
     if (self.presentedViewController) return;
     PESRankingViewController* page = [PESRankingViewController new];
-    page.modalPresentationStyle = UIModalPresentationFullScreen;
+    page.modalPresentationStyle = UIModalPresentationOverFullScreen;
     [self presentViewController:page animated:YES completion:nil];
 }
 
