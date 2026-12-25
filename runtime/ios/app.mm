@@ -4650,20 +4650,7 @@ static NSURL* PESPatchMirror(NSDictionary* p)
 
 - (void)showBugReport
 {
-    UIAlertController* sheet = [UIAlertController alertControllerWithTitle:PESTr(@"🐞  แจ้งบัค") message:nil
-                                                            preferredStyle:UIAlertControllerStyleActionSheet];
-    sheet.popoverPresentationController.sourceView = _bugReportButton;
-    sheet.popoverPresentationController.sourceRect = _bugReportButton.bounds;
-    [sheet addAction:[UIAlertAction actionWithTitle:PESTr(@"📤 ส่ง log ให้ผู้พัฒนา") style:UIAlertActionStyleDefault handler:^(UIAlertAction* a) {
-        NSString* server = self->_statsURL.length ? self->_statsURL : [NSUserDefaults.standardUserDefaults stringForKey:@"stats_url"];
-        PESReportsSendLog(self, server);
-    }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:PESTr(@"📝 กรอกแบบฟอร์มแจ้งบัค") style:UIAlertActionStyleDefault handler:^(UIAlertAction* a) {
-        NSURL* url = [NSURL URLWithString:@"https://forms.gle/YtxskdnsfgXaP5dC7"];
-        if (url) [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
-    }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:PESTr(@"ยกเลิก") style:UIAlertActionStyleCancel handler:nil]];
-    [self presentViewController:sheet animated:YES completion:nil];
+    PESReportsShowForm(self, _statsURL.length ? _statsURL : [NSUserDefaults.standardUserDefaults stringForKey:@"stats_url"]);
 }
 
 - (void)openDiscordCommunity

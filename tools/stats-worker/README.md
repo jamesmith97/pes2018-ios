@@ -58,8 +58,9 @@ Run the `chat` / `chat_bans` lines of `schema.sql` in the D1 Console and deploy
 
 
 ## Crash and log reports (POST /crash, build 97)
-After a game dies in front of the player (crash, kill, or a force-quit after a hang), the next launch asks to send the log; the 🐞 button can also send the current log with a note. Each report keeps the last 400 KB of the log.
+After a game dies in front of the player (crash, kill, or a force-quit after a hang), the next launch asks to send the log; the 🐞 button opens a form (a message and up to 3 pictures) that sends the log too. Each report keeps the last 400 KB of the log.
 - Run once in the D1 Console: `CREATE TABLE IF NOT EXISTS crash_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, device TEXT, build TEXT, model TEXT, ios TEXT, kind TEXT, note TEXT, log TEXT);` and `CREATE INDEX IF NOT EXISTS crash_device ON crash_reports (device, at);`
+- Pictures (build 150), before deploying the worker that keeps them: `CREATE TABLE IF NOT EXISTS crash_images (report INTEGER, n INTEGER, data BLOB, PRIMARY KEY (report, n));` See one: `https://<worker>/crash/img?id=<n>&n=<0..2>&admin=<ADMIN_KEY>`.
 - List reports in a browser: `https://<worker>/crash?admin=<ADMIN_KEY>`; download one: `https://<worker>/crash/log?id=<n>&admin=<ADMIN_KEY>`.
 - Clean up old ones: `DELETE FROM crash_reports WHERE at < (strftime('%s','now') - 30*86400) * 1000;`
 

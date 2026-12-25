@@ -13,5 +13,5 @@ void PESReportsAtLaunch(NSString* logsFolder);       // before the log file is o
 void PESReportsGameRunning(bool running);
 // Asks about a crash from the last run, once. server = the stats worker.
 void PESReportsOfferCrash(UIViewController* host, NSString* server);
-// The bug button: send the current log now, with an optional note.
-void PESReportsSendLog(UIViewController* host, NSString* server);
+// The bug button's form: a message and up to 3 pictures, sent with the log, the phone's model and iOS.
+void PESReportsShowForm(UIViewController* host, NSString* server);

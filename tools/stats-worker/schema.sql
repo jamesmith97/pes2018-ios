@@ -24,6 +24,8 @@ CREATE TABLE IF NOT EXISTS chat_files (id INTEGER PRIMARY KEY AUTOINCREMENT, nam
 -- Crash and log reports from players (POST /crash; read with GET /crash?admin=ADMIN_KEY).
 CREATE TABLE IF NOT EXISTS crash_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, device TEXT, build TEXT, model TEXT, ios TEXT, kind TEXT, note TEXT, log TEXT);
 CREATE INDEX IF NOT EXISTS crash_device ON crash_reports (device, at);
+-- Up to 3 pictures of a report (POST /crash "images", GET /crash/img?id=&n=).
+CREATE TABLE IF NOT EXISTS crash_images (report INTEGER, n INTEGER, data BLOB, PRIMARY KEY (report, n));
 -- Cloud saves (POST /save/part, /save/done; GET /save/info, /save/part). A save is up to 20 parts of 1.5 MB.
 CREATE TABLE IF NOT EXISTS cloud_saves (code TEXT, upload INTEGER, part INTEGER, data BLOB, PRIMARY KEY (code, upload, part));
 CREATE TABLE IF NOT EXISTS cloud_save_meta (code TEXT PRIMARY KEY, upload INTEGER, parts INTEGER, size INTEGER, at INTEGER, device TEXT);

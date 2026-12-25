@@ -25,26 +25,25 @@ namespace
     UIColor* DevRed() { return [UIColor colorWithRed:1.0 green:0.27 blue:0.27 alpha:1]; }
     NSArray<NSString*>* Emoji() { return @[ @"👍", @"❤️", @"😂", @"😮", @"😢", @"😡" ]; }
     const NSUInteger kMaxFile = 1024 * 1024;
+}
 
-    // Fits a photo into maxSide pixels and compresses it to a JPEG under maxBytes.
-    NSData* ChatJPEG(UIImage* image, CGFloat maxSide, NSUInteger maxBytes)
-    {
-        for (CGFloat side = maxSide; side >= 320; side *= 0.75) {
-            const CGSize in = image.size;
-            const CGFloat k = MIN(1.0, side / MAX(in.width, in.height));
-            const CGSize out = CGSizeMake(floor(in.width * k), floor(in.height * k));
-            UIGraphicsImageRendererFormat* fmt = [UIGraphicsImageRendererFormat preferredFormat];
-            fmt.scale = 1;
-            fmt.opaque = YES;
-            UIImage* small = [[[UIGraphicsImageRenderer alloc] initWithSize:out format:fmt]
-                imageWithActions:^(UIGraphicsImageRendererContext*) { [image drawInRect:CGRectMake(0, 0, out.width, out.height)]; }];
-            for (CGFloat q = 0.65; q >= 0.3; q -= 0.12) {
-                NSData* jpg = UIImageJPEGRepresentation(small, q);
-                if (jpg.length && jpg.length <= maxBytes) return jpg;
-            }
+NSData* PESPhotoJPEG(UIImage* image, CGFloat maxSide, NSUInteger maxBytes)
+{
+    for (CGFloat side = maxSide; side >= 320; side *= 0.75) {
+        const CGSize in = image.size;
+        const CGFloat k = MIN(1.0, side / MAX(in.width, in.height));
+        const CGSize out = CGSizeMake(floor(in.width * k), floor(in.height * k));
+        UIGraphicsImageRendererFormat* fmt = [UIGraphicsImageRendererFormat preferredFormat];
+        fmt.scale = 1;
+        fmt.opaque = YES;
+        UIImage* small = [[[UIGraphicsImageRenderer alloc] initWithSize:out format:fmt]
+            imageWithActions:^(UIGraphicsImageRendererContext*) { [image drawInRect:CGRectMake(0, 0, out.width, out.height)]; }];
+        for (CGFloat q = 0.65; q >= 0.3; q -= 0.12) {
+            NSData* jpg = UIImageJPEGRepresentation(small, q);
+            if (jpg.length && jpg.length <= maxBytes) return jpg;
         }
-        return nil;
     }
+    return nil;
 }
 
 // Full-screen view of one chat photo; a tap anywhere closes it.
@@ -520,7 +519,7 @@ namespace
     NSString* device = _device ?: @"";
     __weak PESChatViewController* weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        NSData* jpg = ChatJPEG(image, 800, 250 * 1024);
+        NSData* jpg = PESPhotoJPEG(image, 800, 250 * 1024);
         dispatch_async(dispatch_get_main_queue(), ^{
             PESChatViewController* s = weakSelf;
             if (!s) return;

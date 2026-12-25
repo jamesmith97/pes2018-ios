@@ -1,5 +1,6 @@
 // See reports.h.
 #import "reports.h"
+#import "chat.h"
 #import "lang.h"
 #import "license.h"
 #include "../android/android.h"
@@ -49,49 +50,333 @@ namespace
         return text;
     }
 
-    void Upload(UIViewController* host, NSString* server, NSString* path, NSString* kind, NSString* note)
+    UIColor* Lime() { return [UIColor colorWithRed:0.776 green:1.0 blue:0.239 alpha:1]; }
+
+    void Tell(UIViewController* host, NSString* title, NSString* message)
     {
-        NSString* log = Tail(path);
-        if (!log.length || !server.length) {
-            UIAlertController* a = [UIAlertController alertControllerWithTitle:PESTr(@"ไม่พบไฟล์ log") message:nil
-                                                                preferredStyle:UIAlertControllerStyleAlert];
-            [a addAction:[UIAlertAction actionWithTitle:PESTr(@"ตกลง") style:UIAlertActionStyleDefault handler:nil]];
-            [host presentViewController:a animated:YES completion:nil];
-            return;
+        UIAlertController* a = [UIAlertController alertControllerWithTitle:title message:message
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+        [a addAction:[UIAlertAction actionWithTitle:PESTr(@"ตกลง") style:UIAlertActionStyleDefault handler:nil]];
+        UIViewController* top = host;
+        while (top.presentedViewController && !top.presentedViewController.isBeingDismissed) top = top.presentedViewController;
+        [top presentViewController:a animated:YES completion:nil];
+    }
+
+    // Why a report was not taken, for the player.
+    NSString* Failure(NSString* reason)
+    {
+        return [reason isEqual:@"slow"] ? PESTr(@"เพิ่งส่งไปเมื่อกี้ รอ 2 นาทีแล้วส่งใหม่ได้")
+                                        : PESTr(@"ส่งไม่สำเร็จ ตรวจสอบอินเทอร์เน็ตแล้วลองใหม่");
+    }
+
+    // Sends the log at path with a note and pictures. done runs on the main queue: reply is the
+    // worker's answer { ok, id, images } or nil when there was none.
+    void Upload(NSString* server, NSString* path, NSString* kind, NSString* note, NSArray<UIImage*>* images,
+                void (^done)(NSDictionary* reply))
+    {
+        NSString* ios = UIDevice.currentDevice.systemVersion ?: @"?";
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            NSMutableArray<NSString*>* pictures = [NSMutableArray array];
+            for (UIImage* image in images) {
+                NSData* jpg = PESPhotoJPEG(image, 1280, 250 * 1024);
+                if (jpg) [pictures addObject:[jpg base64EncodedStringWithOptions:0]];
+            }
+            NSString* log = path ? Tail(path) : nil;
+            NSDictionary* body = @{
+                @"device": PESKeyDeviceId() ?: @"", @"kind": kind, @"note": note ?: @"",
+                @"log": log.length ? log : @"(no log on this device)", @"images": pictures,
+                @"build": [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @"?",
+                @"model": Model(), @"ios": ios,
+            };
+            NSURL* url = [NSURL URLWithString:[(server ?: @"") stringByAppendingString:@"/crash"]];
+            if (!server.length || !url) { dispatch_async(dispatch_get_main_queue(), ^{ done(nil); }); return; }
+            NSMutableURLRequest* req = [NSMutableURLRequest requestWithURL:url];
+            req.HTTPMethod = @"POST";
+            req.timeoutInterval = 60;
+            [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+            req.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
+            [[NSURLSession.sharedSession dataTaskWithRequest:req completionHandler:^(NSData* data, NSURLResponse*, NSError*) {
+                id obj = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+                dispatch_async(dispatch_get_main_queue(), ^{ done([obj isKindOfClass:NSDictionary.class] ? obj : nil); });
+            }] resume];
+        });
+    }
+
+    void TellSent(UIViewController* host, NSDictionary* reply, NSUInteger pictures)
+    {
+        NSString* message = [NSString stringWithFormat:PESTr(@"เลขรายงาน %@ · แจ้งเลขนี้กับผู้พัฒนาได้"),
+                                                       [NSString stringWithFormat:@"#%@", reply[@"id"]]];
+        if ([reply[@"images"] unsignedIntegerValue] < pictures)
+            message = [message stringByAppendingFormat:@"\n%@", PESTr(@"ข้อความกับ log ถึงแล้ว แต่รูปบางรูปส่งไม่ผ่าน")];
+        Tell(host, PESTr(@"ส่งรายงานแล้ว ขอบคุณครับ 🙏"), message);
+    }
+
+    // The log a bug report is about. Before a game has started, this run's log has only the
+    // launcher in it: what the player wants to tell about is the run before.
+    NSString* LogToSend()
+    {
+        if (!g_logs) return nil;
+        if (!android::Started()) {
+            for (NSString* name in @[ @"pes18.prev.log", @"pes18.prev2.log" ]) {
+                NSString* one = [g_logs stringByAppendingPathComponent:name];
+                if ([[NSFileManager.defaultManager attributesOfItemAtPath:one error:nil] fileSize] > 64 * 1024) return one;
+            }
         }
-        NSDictionary* body = @{
-            @"device": PESKeyDeviceId() ?: @"", @"kind": kind, @"note": note ?: @"", @"log": log,
-            @"build": [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @"?",
-            @"model": Model(), @"ios": UIDevice.currentDevice.systemVersion ?: @"?",
-        };
-        NSMutableURLRequest* req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:[server stringByAppendingString:@"/crash"]]];
-        req.HTTPMethod = @"POST";
-        req.timeoutInterval = 30;
-        [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
-        req.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
-        __weak UIViewController* weakHost = host;
-        [[NSURLSession.sharedSession dataTaskWithRequest:req completionHandler:^(NSData* data, NSURLResponse* resp, NSError* error) {
-            id obj = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
-            const BOOL ok = [obj isKindOfClass:NSDictionary.class] && [obj[@"ok"] boolValue];
-            NSString* reason = [obj isKindOfClass:NSDictionary.class] ? obj[@"reason"] : nil;
-            NSString* number = ok ? [NSString stringWithFormat:@"#%@", obj[@"id"]] : @"";
-            dispatch_async(dispatch_get_main_queue(), ^{
-                UIViewController* h = weakHost;
-                if (!h) return;
-                NSString* title = ok ? PESTr(@"ส่งรายงานแล้ว ขอบคุณครับ 🙏")
-                                     : [reason isEqual:@"slow"] ? PESTr(@"เพิ่งส่งไปเมื่อกี้ รอ 2 นาทีแล้วส่งใหม่ได้")
-                                                                : PESTr(@"ส่งไม่สำเร็จ ตรวจสอบอินเทอร์เน็ตแล้วลองใหม่");
-                UIAlertController* a = [UIAlertController alertControllerWithTitle:title
-                    message:ok ? [NSString stringWithFormat:PESTr(@"เลขรายงาน %@ · แจ้งเลขนี้กับผู้พัฒนาได้"), number] : nil
-                    preferredStyle:UIAlertControllerStyleAlert];
-                [a addAction:[UIAlertAction actionWithTitle:PESTr(@"ตกลง") style:UIAlertActionStyleDefault handler:nil]];
-                UIViewController* top = h;
-                while (top.presentedViewController) top = top.presentedViewController;
-                [top presentViewController:a animated:YES completion:nil];
-            });
-        }] resume];
+        return [g_logs stringByAppendingPathComponent:@"pes18.log"];
     }
 }
+
+// The 🐞 button's form: a message, up to three pictures, send.
+@interface PESBugReportViewController : UIViewController <UITextViewDelegate, UIImagePickerControllerDelegate,
+                                                          UINavigationControllerDelegate>
+- (instancetype)initWithServer:(NSString*)server;
+@end
+
+@implementation PESBugReportViewController
+{
+    NSString* _server;
+    UITextView* _text;
+    UILabel* _hint;
+    UILabel* _note;
+    UIButton* _close;
+    UIButton* _send;
+    NSMutableArray<UIImage*>* _pictures;
+    NSArray<UIButton*>* _tiles;   // one per picture; the first empty one adds the next
+    BOOL _sending;
+}
+
+static const NSUInteger kPictures = 3;
+static const NSUInteger kNote = 2000;   // the worker keeps this many characters
+
+- (instancetype)initWithServer:(NSString*)server
+{
+    if ((self = [super initWithNibName:nil bundle:nil])) {
+        _server = [server copy];
+        _pictures = [NSMutableArray array];
+        self.modalPresentationStyle = UIModalPresentationOverFullScreen;
+        self.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
+    }
+    return self;
+}
+
+- (void)viewDidLoad
+{
+    [super viewDidLoad];
+    self.view.backgroundColor = [UIColor colorWithWhite:0 alpha:0.7];
+
+    UIView* card = [UIView new];
+    card.translatesAutoresizingMaskIntoConstraints = NO;
+    card.backgroundColor = [UIColor colorWithRed:0.07 green:0.09 blue:0.08 alpha:0.97];
+    card.layer.cornerRadius = 18;
+    card.layer.borderWidth = 1;
+    card.layer.borderColor = [Lime() colorWithAlphaComponent:0.4].CGColor;
+    [self.view addSubview:card];
+
+    UILabel* title = [UILabel new];
+    title.translatesAutoresizingMaskIntoConstraints = NO;
+    title.text = PESTr(@"🐞  แจ้งบัค");
+    title.textColor = UIColor.whiteColor;
+    title.font = [UIFont systemFontOfSize:17 weight:UIFontWeightBold];
+    [card addSubview:title];
+
+    _close = [UIButton buttonWithType:UIButtonTypeSystem];
+    _close.translatesAutoresizingMaskIntoConstraints = NO;
+    [_close setTitle:@"✕" forState:UIControlStateNormal];
+    [_close setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    _close.titleLabel.font = [UIFont systemFontOfSize:20 weight:UIFontWeightSemibold];
+    _close.accessibilityLabel = PESTr(@"ปิด");
+    [_close addTarget:self action:@selector(closeTapped) forControlEvents:UIControlEventTouchUpInside];
+    [card addSubview:_close];
+
+    _text = [UITextView new];
+    _text.translatesAutoresizingMaskIntoConstraints = NO;
+    _text.backgroundColor = [UIColor colorWithWhite:1 alpha:0.08];
+    _text.textColor = UIColor.whiteColor;
+    _text.tintColor = Lime();
+    _text.font = [UIFont systemFontOfSize:15];
+    _text.keyboardAppearance = UIKeyboardAppearanceDark;
+    _text.layer.cornerRadius = 10;
+    _text.delegate = self;
+    [card addSubview:_text];
+
+    _hint = [UILabel new];
+    _hint.translatesAutoresizingMaskIntoConstraints = NO;
+    _hint.text = PESTr(@"เกิดอะไรขึ้น ตอนทำอะไรอยู่ เช่น ค้างตอนเข้าแมตช์");
+    _hint.textColor = [UIColor colorWithWhite:1 alpha:0.4];
+    _hint.font = _text.font;
+    _hint.adjustsFontSizeToFitWidth = YES;
+    _hint.minimumScaleFactor = 0.7;
+    _hint.userInteractionEnabled = NO;
+    [card addSubview:_hint];
+
+    _note = [UILabel new];
+    _note.translatesAutoresizingMaskIntoConstraints = NO;
+    _note.font = [UIFont systemFontOfSize:12];
+    _note.adjustsFontSizeToFitWidth = YES;
+    _note.minimumScaleFactor = 0.7;
+    [card addSubview:_note];
+
+    UIStackView* row = [UIStackView new];
+    row.translatesAutoresizingMaskIntoConstraints = NO;
+    row.spacing = 8;
+    [card addSubview:row];
+    NSMutableArray<UIButton*>* tiles = [NSMutableArray array];
+    for (NSUInteger i = 0; i < kPictures; ++i) {
+        UIButton* tile = [UIButton buttonWithType:UIButtonTypeCustom];
+        tile.tag = (NSInteger)i;
+        tile.titleLabel.font = [UIFont systemFontOfSize:20 weight:UIFontWeightBold];
+        tile.imageView.contentMode = UIViewContentModeScaleAspectFill;
+        tile.contentHorizontalAlignment = UIControlContentHorizontalAlignmentFill;
+        tile.contentVerticalAlignment = UIControlContentVerticalAlignmentFill;
+        tile.titleLabel.textAlignment = NSTextAlignmentCenter;
+        tile.backgroundColor = [UIColor colorWithWhite:1 alpha:0.08];
+        tile.layer.cornerRadius = 10;
+        tile.clipsToBounds = YES;
+        [tile.widthAnchor constraintEqualToConstant:64].active = YES;
+        [tile.heightAnchor constraintEqualToConstant:52].active = YES;
+        [tile addTarget:self action:@selector(tileTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [row addArrangedSubview:tile];
+        [tiles addObject:tile];
+    }
+    _tiles = tiles;
+
+    _send = [UIButton buttonWithType:UIButtonTypeSystem];
+    _send.translatesAutoresizingMaskIntoConstraints = NO;
+    [_send setTitle:PESTr(@"ส่ง") forState:UIControlStateNormal];
+    [_send setTitleColor:UIColor.blackColor forState:UIControlStateNormal];
+    _send.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightBold];
+    _send.backgroundColor = Lime();
+    _send.layer.cornerRadius = 12;
+    [_send addTarget:self action:@selector(sendTapped) forControlEvents:UIControlEventTouchUpInside];
+    [card addSubview:_send];
+
+    UILayoutGuide* safe = self.view.safeAreaLayoutGuide;
+    NSLayoutConstraint* tall = [card.heightAnchor constraintEqualToConstant:320];
+    tall.priority = UILayoutPriorityDefaultHigh;
+    NSLayoutConstraint* wide = [card.widthAnchor constraintEqualToConstant:560];
+    wide.priority = UILayoutPriorityDefaultHigh;
+    NSLayoutConstraint* middle = [card.centerYAnchor constraintEqualToAnchor:safe.centerYAnchor];
+    middle.priority = UILayoutPriorityDefaultLow;   // the keyboard pushes the card up
+    [NSLayoutConstraint activateConstraints:@[
+        tall, wide, middle,
+        [card.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
+        [card.widthAnchor constraintLessThanOrEqualToAnchor:safe.widthAnchor constant:-24],
+        [card.topAnchor constraintGreaterThanOrEqualToAnchor:safe.topAnchor constant:8],
+        [card.bottomAnchor constraintLessThanOrEqualToAnchor:safe.bottomAnchor constant:-8],
+        [card.bottomAnchor constraintLessThanOrEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor constant:-8],
+        [title.topAnchor constraintEqualToAnchor:card.topAnchor constant:10],
+        [title.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16],
+        [_close.centerYAnchor constraintEqualToAnchor:title.centerYAnchor],
+        [_close.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-6],
+        [_close.widthAnchor constraintEqualToConstant:44],
+        [_close.heightAnchor constraintEqualToConstant:40],
+        [_text.topAnchor constraintEqualToAnchor:title.bottomAnchor constant:8],
+        [_text.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:14],
+        [_text.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-14],
+        [_hint.topAnchor constraintEqualToAnchor:_text.topAnchor constant:8],
+        [_hint.leadingAnchor constraintEqualToAnchor:_text.leadingAnchor constant:6],
+        [_hint.trailingAnchor constraintLessThanOrEqualToAnchor:_text.trailingAnchor constant:-6],
+        [_note.topAnchor constraintEqualToAnchor:_text.bottomAnchor constant:4],
+        [_note.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16],
+        [_note.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16],
+        [_note.heightAnchor constraintEqualToConstant:16],
+        [row.topAnchor constraintEqualToAnchor:_note.bottomAnchor constant:6],
+        [row.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:14],
+        [row.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-12],
+        [_send.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-14],
+        [_send.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
+        [_send.widthAnchor constraintEqualToConstant:120],
+        [_send.heightAnchor constraintEqualToConstant:46],
+    ]];
+    [self say:nil];
+    [self refresh];
+}
+
+// What goes with the message, or what went wrong.
+- (void)say:(NSString*)problem
+{
+    _note.textColor = problem ? [UIColor colorWithRed:1.0 green:0.55 blue:0.4 alpha:1] : [UIColor colorWithWhite:1 alpha:0.6];
+    _note.text = problem ?: [NSString stringWithFormat:PESTr(@"แนบ log ให้อัตโนมัติ · %@ · iOS %@ · รูปได้ไม่เกิน 3 รูป แตะรูปเพื่อเอาออก"),
+                                                       Model(), UIDevice.currentDevice.systemVersion];
+}
+
+- (void)refresh
+{
+    [_tiles enumerateObjectsUsingBlock:^(UIButton* tile, NSUInteger i, BOOL*) {
+        const BOOL filled = i < self->_pictures.count;
+        tile.hidden = i > self->_pictures.count;
+        tile.enabled = !self->_sending;
+        [tile setImage:filled ? self->_pictures[i] : nil forState:UIControlStateNormal];
+        [tile setTitle:filled ? nil : @"＋📷" forState:UIControlStateNormal];
+        tile.accessibilityLabel = filled ? PESTr(@"เอารูปออก") : PESTr(@"เพิ่มรูป");
+    }];
+    NSString* text = [_text.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    _hint.hidden = _text.text.length > 0;
+    _text.editable = !_sending;
+    _close.enabled = !_sending;
+    _send.enabled = !_sending && (text.length || _pictures.count);
+    _send.alpha = _send.enabled ? 1.0 : 0.45;
+    [_send setTitle:_sending ? PESTr(@"กำลังส่ง…") : PESTr(@"ส่ง") forState:UIControlStateNormal];
+}
+
+- (void)textViewDidChange:(UITextView*)view { [self refresh]; }
+
+- (void)tileTapped:(UIButton*)tile
+{
+    const NSUInteger i = (NSUInteger)tile.tag;
+    if (i < _pictures.count) {
+        [_pictures removeObjectAtIndex:i];
+        [self refresh];
+        return;
+    }
+    if (![UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypePhotoLibrary]) return;
+    [_text resignFirstResponder];
+    UIImagePickerController* picker = [UIImagePickerController new];
+    picker.sourceType = UIImagePickerControllerSourceTypePhotoLibrary;
+    picker.delegate = self;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)imagePickerControllerDidCancel:(UIImagePickerController*)picker
+{
+    [picker dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (void)imagePickerController:(UIImagePickerController*)picker didFinishPickingMediaWithInfo:(NSDictionary<UIImagePickerControllerInfoKey, id>*)info
+{
+    UIImage* image = info[UIImagePickerControllerOriginalImage];
+    [picker dismissViewControllerAnimated:YES completion:nil];
+    if (!image || _pictures.count >= kPictures) return;
+    [_pictures addObject:image];
+    [self refresh];
+}
+
+- (void)sendTapped
+{
+    NSString* text = [_text.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (text.length > kNote) {
+        [self say:[NSString stringWithFormat:PESTr(@"ข้อความยาวเกินไป (%lu จาก 2000 ตัว)"), (unsigned long)text.length]];
+        return;
+    }
+    [_text resignFirstResponder];
+    _sending = YES;
+    [self say:nil];
+    [self refresh];
+    const NSUInteger pictures = _pictures.count;
+    Upload(_server, LogToSend(), @"manual", text, [_pictures copy], ^(NSDictionary* reply) {
+        self->_sending = NO;
+        if (![reply[@"ok"] boolValue]) {   // the message and the pictures stay, to try again
+            [self say:Failure(reply[@"reason"])];
+            [self refresh];
+            return;
+        }
+        UIViewController* host = self.presentingViewController;
+        [self dismissViewControllerAnimated:YES completion:^{ if (host) TellSent(host, reply, pictures); }];
+    });
+}
+
+- (void)closeTapped { [self dismissViewControllerAnimated:YES completion:nil]; }
+@end
 
 void PESReportsAtLaunch(NSString* logsFolder)
 {
@@ -121,30 +406,19 @@ void PESReportsOfferCrash(UIViewController* host, NSString* server)
         message:PESTr(@"ส่ง log ให้ผู้พัฒนาช่วยหาสาเหตุไหมครับ? (ส่งแค่ log ของเกม ไม่มีข้อมูลส่วนตัว)")
         preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:PESTr(@"ส่งรายงาน") style:UIAlertActionStyleDefault handler:^(UIAlertAction* x) {
-        Upload(host, server, path, @"crash", nil);
+        __weak UIViewController* weakHost = host;
+        Upload(server, path, @"crash", nil, @[], ^(NSDictionary* reply) {
+            UIViewController* h = weakHost;
+            if (!h) return;
+            if ([reply[@"ok"] boolValue]) TellSent(h, reply, 0);
+            else Tell(h, Failure(reply[@"reason"]), nil);
+        });
     }]];
     [a addAction:[UIAlertAction actionWithTitle:PESTr(@"ไม่ส่ง") style:UIAlertActionStyleCancel handler:nil]];
     [host presentViewController:a animated:YES completion:nil];
 }
 
-void PESReportsSendLog(UIViewController* host, NSString* server)
+void PESReportsShowForm(UIViewController* host, NSString* server)
 {
-    if (!g_logs) return;
-    // Before a game has started, this run's log has only the launcher in it: what the
-    // player wants to tell about is the run before.
-    NSString* path = [g_logs stringByAppendingPathComponent:@"pes18.log"];
-    if (!android::Started()) {
-        NSString* before = [g_logs stringByAppendingPathComponent:@"pes18.prev.log"];
-        for (NSString* one in @[ before, [g_logs stringByAppendingPathComponent:@"pes18.prev2.log"] ])
-            if ([[NSFileManager.defaultManager attributesOfItemAtPath:one error:nil] fileSize] > 64 * 1024) { path = one; break; }
-    }
-    UIAlertController* a = [UIAlertController alertControllerWithTitle:PESTr(@"ส่ง log ให้ผู้พัฒนา")
-        message:PESTr(@"เล่าสั้นๆ ว่าเกิดอะไรขึ้น (ไม่ใส่ก็ได้)") preferredStyle:UIAlertControllerStyleAlert];
-    [a addTextFieldWithConfigurationHandler:^(UITextField* f) { f.placeholder = PESTr(@"เช่น ค้างตอนเข้าแมตช์"); }];
-    __weak UIAlertController* weakAlert = a;
-    [a addAction:[UIAlertAction actionWithTitle:PESTr(@"ส่ง") style:UIAlertActionStyleDefault handler:^(UIAlertAction* x) {
-        Upload(host, server, path, @"manual", weakAlert.textFields.firstObject.text);
-    }]];
-    [a addAction:[UIAlertAction actionWithTitle:PESTr(@"ยกเลิก") style:UIAlertActionStyleCancel handler:nil]];
-    [host presentViewController:a animated:YES completion:nil];
+    [host presentViewController:[[PESBugReportViewController alloc] initWithServer:server] animated:YES completion:nil];
 }

@@ -32,10 +32,13 @@ const DEFAULT_MAX_DEVICES = 1000000;   // any number of devices, the owner's cho
 //        hide = delete one message; ban = block its sender's device and delete all their messages;
 //        clear = delete every message. GET /chat returns hidden: [ids] (from &from=) so phones
 //        that already show a deleted message drop it.
-//   POST /crash {"device":..,"build":..,"model":..,"ios":..,"kind":"crash"|"manual","note"?:..,"log":..}
-//        a player's log (the app sends the last 400 KB), at most one every 2 minutes per device.
+//   POST /crash {"device":..,"build":..,"model":..,"ios":..,"kind":"crash"|"manual","note"?:..,"log":..,
+//        "images"?:[base64 JPEG, ...]} -> { ok, id, images }
+//        a player's log (the app sends the last 400 KB) with up to 3 pictures, at most one of each
+//        kind every 2 minutes per device. images = how many pictures were kept.
 //   GET  /crash?admin=<ADMIN_KEY>            -> the last 100 reports (no logs)
 //   GET  /crash/log?id=<n>&admin=<ADMIN_KEY> -> one report's log as a text download
+//   GET  /crash/img?id=<n>&n=<0..2>&admin=<ADMIN_KEY> -> one of its pictures
 //   Cloud saves, keyed by a 12-character save code the phone makes (A-Z, 2-9):
 //   POST /save/part {"code":..,"device":..,"upload":<ms>,"part":n,"parts":N,"data":base64 <= 1.5 MB}
 //   POST /save/done {"code":..,"upload":..,"parts":N,"size":bytes} -> makes that upload the save and
@@ -48,6 +51,8 @@ const SAVE_PART = 1536 * 1024;
 const SAVE_PARTS = 20;
 const MAX_LOG = 512 * 1024;
 const CRASH_EVERY = 120000;
+const CRASH_IMAGES = 3;
+const MAX_NOTE = 2000;
 const MAX_IMAGE = 300 * 1024;
 const IMAGE_EVERY = 30000;
 const MAX_FILE = 1024 * 1024;
@@ -202,14 +207,28 @@ async function postCrash(db, body) {
   const str = (v, n) => (typeof v === "string" ? v.slice(0, n) : "");
   const log = str(body.log, MAX_LOG);
   if (!ID.test(device) || !log) return json({ ok: false, reason: "bad" }, 400);
+  const kind = body.kind === "manual" ? "manual" : "crash";
+  const images = (Array.isArray(body.images) ? body.images.slice(0, CRASH_IMAGES) : [])
+    .map(decodeImage).filter((i) => i instanceof Uint8Array);
   const now = Date.now();
-  const last = await db.prepare("SELECT MAX(at) AS t FROM crash_reports WHERE device = ?").bind(device).first();
+  const last = await db.prepare("SELECT MAX(at) AS t FROM crash_reports WHERE device = ? AND kind = ?").bind(device, kind).first();
   if (last && last.t && now - last.t < CRASH_EVERY) return json({ ok: false, reason: "slow" });
   const r = await db.prepare(
     "INSERT INTO crash_reports (at, device, build, model, ios, kind, note, log) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
     .bind(now, device, str(body.build, 16), str(body.model, 40), str(body.ios, 16),
-      body.kind === "manual" ? "manual" : "crash", str(body.note, 500), log).run();
-  return json({ ok: true, id: r.meta.last_row_id });
+      kind, str(body.note, MAX_NOTE), log).run();
+  const id = r.meta.last_row_id;
+  // The report is already kept: a picture that cannot be stored must not make the phone send it again.
+  let kept = 0;
+  for (const image of images) {
+    try {
+      await db.prepare("INSERT INTO crash_images (report, n, data) VALUES (?, ?, ?)").bind(id, kept, image).run();
+      kept++;
+    } catch (e) {
+      console.error("crash image", e);
+    }
+  }
+  return json({ ok: true, id, images: kept });
 }
 
 async function readCrashes(db, env, url) {
@@ -222,8 +241,16 @@ async function readCrashes(db, env, url) {
       "content-type": "text/plain; charset=utf-8", "cache-control": "no-store",
       "content-disposition": `attachment; filename="pes18-report-${id}-build${row.build}.log"` } });
   }
+  if (url.pathname === "/crash/img") {
+    const id = parseInt(url.searchParams.get("id") || "0", 10) || 0;
+    const n = parseInt(url.searchParams.get("n") || "0", 10) || 0;
+    const row = await db.prepare("SELECT data FROM crash_images WHERE report = ? AND n = ?").bind(id, n).first();
+    if (!row) return json({ ok: false }, 404);
+    return new Response(new Uint8Array(row.data), { headers: { "content-type": "image/jpeg", "cache-control": "no-store" } });
+  }
   const rows = await db.prepare(
-    "SELECT id, at, build, model, ios, kind, note, length(log) AS size FROM crash_reports ORDER BY id DESC LIMIT 100").all();
+    "SELECT id, at, build, model, ios, kind, note, length(log) AS size, " +
+    "(SELECT COUNT(*) FROM crash_images i WHERE i.report = crash_reports.id) AS images FROM crash_reports ORDER BY id DESC LIMIT 100").all();
   return json({ reports: rows.results });
 }
 
@@ -377,7 +404,7 @@ export default {
         return await readSave(env.DB, new URL(request.url));
       if (request.method === "POST" && pathname === "/crash")
         return await postCrash(env.DB, await request.json().catch(() => ({})));
-      if (request.method === "GET" && (pathname === "/crash" || pathname === "/crash/log"))
+      if (request.method === "GET" && (pathname === "/crash" || pathname === "/crash/log" || pathname === "/crash/img"))
         return await readCrashes(env.DB, env, new URL(request.url));
       if (request.method === "POST" && pathname === "/chat/admin")
         return await admin(env.DB, env, await request.json().catch(() => ({})));

@@ -25,3 +25,6 @@ void PESChatAskNotifyPermission();
 void PESChatBackgroundCheck(void (^done)(BOOL newData));
 // Messages newer than chat_notified, not the player's own; marks them notified.
 NSArray<NSDictionary*>* PESChatTakeUnnotified(NSArray* list);
+
+// Fits a photo into maxSide pixels and compresses it to a JPEG under maxBytes (nil when it cannot).
+NSData* PESPhotoJPEG(UIImage* image, CGFloat maxSide, NSUInteger maxBytes);
