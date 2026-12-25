@@ -1,0 +1,134 @@
+diff --git a/dm/ios/Sources/DmGamepad.m b/dm/ios/Sources/DmGamepad.m
+index 9429de0..6ff9f0e 100644
+--- a/dm/ios/Sources/DmGamepad.m
++++ b/dm/ios/Sources/DmGamepad.m
+@@ -77,12 +77,12 @@ static void motion_start(void) {
+ 
+ // ---- Layout constants (in u; x measured from the outer edge, the right half mirrors) ----
+ static const CGFloat
+-    K_ZL_X = 44, K_ZL_Y = 40, K_ZL_R = 26,          // ZL / ZR: centre from the outer edge and the top, radius
+-    K_L_X = 44, K_L_Y = 108, K_L_R = 24,            // L / R: same column as ZL / ZR
++    K_ZL_X = 46, K_ZL_Y = 42, K_ZL_R = 30,          // ZL / ZR: centre from the outer edge and the top, radius
++    K_L_X = 46, K_L_Y = 120, K_L_R = 30,            // L / R: same column as ZL / ZR
+     K_DROP_TIP = 1.45,                              // teardrop tip distance from the centre (times the radius)
+     K_CORNER_IN = 0.5,                              // how far the bottom-corner controls reach into the side safe-area inset (in landscape there is only the rounded screen corner there; the Dynamic Island is mid-edge)
+-    K_FACE_X = 81, K_PAD_Y = 82,                    // diamond centre from the outer edge; diamond and stick centre from the bottom (B's lower edge about 5 above it)
+-    K_FACE_GAP = 50, K_FACE_R = 27,                 // diamond: key distance from the centre, key radius
++    K_FACE_X = 95, K_PAD_Y = 97,                    // diamond centre from the outer edge; diamond and stick centre from the bottom (B's lower edge about 5 above it)
++    K_FACE_GAP = 58, K_FACE_R = 33,                 // diamond: key distance from the centre, key radius
+     K_PILL_DX = 52, K_PILL_Y = 22, K_PILL_W = 50, K_PILL_H = 28,   // − / +: centre from the screen's midline (the middle goes to the layout button) and from the top, size
+     K_SWAP_R = 15,                                  // layout button: top centre, level with − / +
+     K_STICK_X = 81, K_STICK_R = 77, K_KNOB_R = 30,  // left stick: mirrors the diamond, the ring as large as the whole diamond (key distance + key radius), the knob a little larger than a diamond key
+@@ -95,7 +95,7 @@ static const CGFloat
+     K_DPAD_GRAB = 1.3,                              // D-pad grab radius (times the outer edge)
+     K_RSTICK_R = 60,                                // right stick (optional visual): radius around its centre, the touch-down point
+     K_RSWIPE = 1.0 / 3,                             // right stick area: this fraction of the screen width from the right edge (not in u)
+-    K_CLICK_X = 102, K_CLICK_R = 17;                // L3 / R3: centre from the outer edge (level with ZL / ZR), radius
++    K_CLICK_X = 108, K_CLICK_R = 17;                // L3 / R3: centre from the outer edge (level with ZL / ZR), radius
+ static const int k_btns[] = {B_ZL, B_L, B_ZR, B_R, B_MINUS, B_PLUS, B_LS, B_RS};   // keys locked at touch-down (L3 / R3 only in the 3D layout)
+ static NSString *const k_layout_key = @"DmPadLayout";   // NSUserDefaults: 0 = 2D, 1 = 3D, 2 = Tap (DM_GAME_PAD_LAYOUT's numbers)
+ 
+@@ -110,6 +110,8 @@ static __weak DmGamepad *g_view;
+     uint64_t _faceBits, _dpadBits, _btnBits;
+     NSMapTable<UITouch *, NSNumber *> *_faceOf;    // which keys each touch on the diamond currently holds
+     CAShapeLayer *_key[B_N]; CATextLayer *_label[B_N];   // one layer per key
++    CATextLayer *_with[4 + 6], *_without[4 + 6];   // the Thai words under a key's letter: with the ball, and without it (B_A..B_Y, then B_L.. at their own index)
++    BOOL _words;                                   // "Thai button names" (DM_PAD_LABELS)
+     CAShapeLayer *_ring, *_knob;                   // the left stick (the right one is drawn only by preference)
+     CAShapeLayer *_swap; CATextLayer *_swapLabel; BOOL _swapHeld;
+     UIImpactFeedbackGenerator *_touchFeedback;       // one short feedback per touch-control press edge
+@@ -125,6 +127,12 @@ static __weak DmGamepad *g_view;
+ }
+ 
+ static UIColor *k_idle, *k_on, *k_line, *k_ringFill, *k_text, *k_textOn;
++// The keys' colours and Thai words. What a key does comes from the game's Switch controls: the first word with the ball, the second without it.
++static UIColor *k_accent[B_N], *k_accentOn[B_N], *k_keyFill, *k_without;
++static NSString *const k_withBall[10] = {[B_A] = @"ยิง", [B_B] = @"ส่งบอล", [B_X] = @"ทะลุช่อง", [B_Y] = @"ครอส",
++    [B_L] = @"เรียกวิ่ง", [B_R] = @"ปั่นโค้ง", [B_ZL] = @"บังบอล", [B_ZR] = @"วิ่งเร็ว"};
++static NSString *const k_withoutBall[10] = {[B_A] = @"แย่งบอล", [B_B] = @"บีบ", [B_X] = @"โกลออก", [B_Y] = @"สไลด์",
++    [B_L] = @"เปลี่ยนตัว", [B_R] = @"ทีมบีบ", [B_ZL] = @"คุมเชิง"};
+ static CAShapeLayer *shape(CALayer *parent) {
+     CAShapeLayer *l = [CAShapeLayer layer];
+     l.fillColor = k_idle.CGColor; l.strokeColor = k_line.CGColor; l.lineWidth = 1.5;
+@@ -151,7 +159,14 @@ static BOOL fullOnly(int b) { return b == B_LS || b == B_RS || b >= B_LEFT; }
+         dispatch_once(&once, ^{
+             // each colour carries its own low opacity instead of lowering the whole view's alpha (that would add an off-screen pass for the full-screen layer)
+             k_idle = [UIColor colorWithWhite:1 alpha:0.14]; k_on = [UIColor colorWithWhite:1 alpha:0.45]; k_line = [UIColor colorWithWhite:1 alpha:0.38];
+-            k_ringFill = [UIColor colorWithWhite:1 alpha:0.06]; k_text = [UIColor colorWithWhite:1 alpha:0.6]; k_textOn = [UIColor colorWithWhite:0 alpha:0.7];
++            k_ringFill = [UIColor colorWithWhite:1 alpha:0.06]; k_text = [UIColor colorWithWhite:1 alpha:0.6]; k_textOn = [UIColor colorWithRed:0.04 green:0.04 blue:0.29 alpha:0.95];
++            k_keyFill = [UIColor colorWithRed:0.06 green:0.05 blue:0.36 alpha:0.42]; k_without = [UIColor colorWithRed:0.76 green:0.80 blue:1 alpha:0.9];
++            UIColor *mint = [UIColor colorWithRed:0.24 green:0.97 blue:0.71 alpha:1], *pink = [UIColor colorWithRed:1 green:0.36 blue:0.73 alpha:1],
++                    *sky = [UIColor colorWithRed:0.40 green:0.76 blue:1 alpha:1], *lilac = [UIColor colorWithRed:0.76 green:0.68 blue:1 alpha:1], *white = [UIColor colorWithWhite:1 alpha:1];
++            for (int b = 0; b < B_N; b++) {
++                UIColor *c = b == B_A ? pink : b == B_B || b == B_ZR ? mint : b == B_X ? sky : b == B_Y ? lilac : white;
++                k_accent[b] = [c colorWithAlphaComponent:c == white ? 0.5 : 0.85]; k_accentOn[b] = [c colorWithAlphaComponent:0.8];
++            }
+         });
+         const char *show = getenv("DM_TOUCH_CONTROLS"), *right = getenv("DM_RIGHT_STICK_VISIBLE");
+         NSString *savedShow = [NSUserDefaults.standardUserDefaults stringForKey:@"launcher.DM_TOUCH_CONTROLS"];
+@@ -163,6 +178,9 @@ static BOOL fullOnly(int b) { return b == B_LS || b == B_RS || b >= B_LEFT; }
+         const char *input = getenv("DM_TOUCH_INPUT");
+         NSString *savedInput = [NSUserDefaults.standardUserDefaults stringForKey:@"launcher.DM_TOUCH_INPUT"];
+         _gameTouch = input ? atoi(input) != 0 : savedInput ? savedInput.boolValue : YES;
++        const char *words = getenv("DM_PAD_LABELS");
++        NSString *savedWords = [NSUserDefaults.standardUserDefaults stringForKey:@"launcher.DM_PAD_LABELS"];
++        _words = words ? atoi(words) != 0 : savedWords ? savedWords.boolValue : YES;
+         _controls = [CALayer layer]; [self.layer addSublayer:_controls];
+         _ring = shape(_controls); _ring.fillColor = k_ringFill.CGColor;
+         _knob = shape(_controls);
+@@ -174,6 +192,11 @@ static BOOL fullOnly(int b) { return b == B_LS || b == B_RS || b >= B_LEFT; }
+         for (int b = 0; b < B_N; b++) {
+             _key[b] = shape(_controls);
+             if (names[b]) _label[b] = label(_key[b], names[b]);   // the D-pad arms carry no label
++            _key[b].strokeColor = k_accent[b].CGColor;
++            if (_words && b < 10 && k_withBall[b]) {
++                _with[b] = label(_key[b], k_withBall[b]);
++                if (k_withoutBall[b]) _without[b] = label(_key[b], k_withoutBall[b]);
++            }
+         }
+         _swap = shape(_controls); _swapLabel = label(_swap, @"");
+         NSNumber *saved = [NSUserDefaults.standardUserDefaults objectForKey:k_layout_key];
+@@ -398,16 +421,31 @@ static void placeLabel(CATextLayer *t, CGPoint c, CGFloat fs) {
+     CFRelease(f);
+ }
+ 
++static void placeWord(CATextLayer *t, CGPoint c, CGFloat fs) {   // a taller box than placeLabel's: Thai has marks above and below the line
++    if (!t) return;
++    placeLabel(t, c, fs);
++    CGFloat w = fs * 7, h = fs * 1.7; t.frame = CGRectMake(c.x - w / 2, c.y - h / 2, w, h);
++}
++// The letter, then the words under it; a key without words keeps its letter in the middle
++- (void)placeKeyText:(int)b at:(CGPoint)c size:(CGFloat)fs {
++    CGFloat u = self.u;
++    if (b >= 10 || !_with[b]) { placeLabel(_label[b], c, fs); return; }
++    BOOL two = _without[b] != nil;
++    placeLabel(_label[b], CGPointMake(c.x, c.y - (two ? 17 : 11) * u), 13 * u);
++    placeWord(_with[b], CGPointMake(c.x, c.y + (two ? 0 : 7) * u), 12.5 * u);
++    placeWord(_without[b], CGPointMake(c.x, c.y + 15 * u), 10.5 * u);
++}
++
+ - (void)layoutSubviews {
+     [super layoutSubviews];
+     CGFloat u = self.u;
+     [CATransaction begin]; [CATransaction setDisableActions:YES];
+     _controls.frame = self.layer.bounds;
+-    for (int b = B_A; b <= B_Y; b++) { CGPoint c = [self facePos:b]; setPath(_key[b], circlePath(c, self.faceR)); placeLabel(_label[b], c, 20 * u); }
++    for (int b = B_A; b <= B_Y; b++) { CGPoint c = [self facePos:b]; setPath(_key[b], circlePath(c, self.faceR)); [self placeKeyText:b at:c size:20 * u]; }
+     for (int i = 0; i < (int)(sizeof k_btns / sizeof *k_btns); i++) { int b = k_btns[i];
+         if (isDrop(b)) {
+             BOOL right = b == B_ZR || b == B_R; CGPoint c = [self dropCenter:b];
+-            setPath(_key[b], dropPath(c, [self dropR:b], right ? -M_PI_4 : -3 * M_PI_4, 4 * u)); placeLabel(_label[b], c, 16 * u);   // tip toward the near top corner
++            setPath(_key[b], dropPath(c, [self dropR:b], right ? -M_PI_4 : -3 * M_PI_4, 4 * u)); [self placeKeyText:b at:c size:16 * u];   // tip toward the near top corner
+         } else if (isClick(b)) {
+             CGPoint c = [self clickCenter:b]; setPath(_key[b], circlePath(c, K_CLICK_R * u)); placeLabel(_label[b], c, 13 * u);
+         } else {
+@@ -431,7 +469,8 @@ static void placeLabel(CATextLayer *t, CGPoint c, CGFloat fs) {
+     uint64_t all = _faceBits | _dpadBits | _btnBits;
+     [CATransaction begin]; [CATransaction setDisableActions:YES];
+     for (int b = 0; b < B_N; b++) { BOOL on = (all >> b) & 1;
+-        _key[b].fillColor = (on ? k_on : k_idle).CGColor; _label[b].foregroundColor = (on ? k_textOn : k_text).CGColor; }
++        _key[b].fillColor = (on ? k_accentOn[b] : k_keyFill).CGColor; _label[b].foregroundColor = (on ? k_textOn : [k_accent[b] colorWithAlphaComponent:0.95]).CGColor;
++        if (b < 10) { _with[b].foregroundColor = (on ? k_textOn : UIColor.whiteColor).CGColor; _without[b].foregroundColor = (on ? k_textOn : k_without).CGColor; } }
+     _swap.fillColor = (_swapHeld ? k_on : k_idle).CGColor; _swapLabel.foregroundColor = (_swapHeld ? k_textOn : k_text).CGColor;
+     CGPoint h = self.stickHome, o = [self knobOffset:0];
+     _knob.position = CGPointMake(h.x + o.x, h.y + o.y); _knob.fillColor = (_stick[0] ? k_on : k_idle).CGColor;

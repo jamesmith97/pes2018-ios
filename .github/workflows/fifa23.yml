@@ -33,6 +33,26 @@ jobs:
           n=$(gh release view game-files-fifa23 --repo "$RELEASE_REPO" --json assets --jq '.assets | length' 2>/dev/null) || n=0
           [ "$n" -gt 0 ] || { echo "::notice::The private release game-files-fifa23 has no files"; ready=false; }
           echo "files: $n"; echo "ready=$ready" >> "$GITHUB_OUTPUT"
+  # The launcher and the touch buttons on simulated devices, without game files: pictures to look at
+  preview:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Source
+        run: |
+          git clone -q https://github.com/ohxiaoguang/touchline23 "$RUNNER_TEMP/tl"
+          git -C "$RUNNER_TEMP/tl" checkout -q "$TL_REV"
+          SKIP_SHADER_TOOLS=1 bash fifa23/patch_source.sh "$RUNNER_TEMP/tl"
+      - name: Pictures
+        run: bash fifa23/preview/preview.sh "$RUNNER_TEMP/tl" "$RUNNER_TEMP/shots"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: preview
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: ignore
+          retention-days: 14
   build:
     needs: inputs
     # GitHub had no free xcode-27 machine twice on 24 December, so this uses macos-26 and its older Metal compiler.
@@ -82,7 +102,7 @@ jobs:
         if: env.READY == 'true'
         run: |
           cd "$RUNNER_TEMP/tl"
-          ./scripts/build-ios.sh --nsp-dir "$RUNNER_TEMP/game" --keys "$RUNNER_TEMP/prod.keys" -j 3 --out "$RUNNER_TEMP/FIFA23.ipa" > "$RUNNER_TEMP/build.log" 2>&1 || failed=1
+          ./scripts/build-ios.sh --nsp-dir "$RUNNER_TEMP/game" --keys "$RUNNER_TEMP/prod.keys" --app-name "FIFA 23" --icon "$GITHUB_WORKSPACE/fifa23/launcher/icon.png" -j 3 --out "$RUNNER_TEMP/FIFA23.ipa" > "$RUNNER_TEMP/build.log" 2>&1 || failed=1
           grep -E '^\[[0-9:]{8}\] ' "$RUNNER_TEMP/build.log" | grep -vE '\] (base|update):|not a readable container' || true
           [ -z "${failed:-}" ] || { echo "::error::The build failed; its log is in the private release"; exit 1; }
       - name: Send the app and log to the private release

@@ -2,10 +2,18 @@
 # Changes made to a touchline23 checkout before building it.
 # Usage: patch_source.sh <touchline23 checkout>
 set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
 cd "$1"
+# The owner's launcher and picture, and Thai words on the touch buttons
+cp "$here/launcher/Launcher.swift" "$here/launcher/fifa23-ball.webp" dm/ios/Sources/
+git apply "$here/thai-buttons.patch"
+sed -i.bak 's/^        UIStatusBarHidden: true$/&\
+        NSPhotoLibraryAddUsageDescription: "บันทึกรูป QR สนับสนุนผู้พัฒนาลงในอัลบั้ม"/' dm/ios/project.yml
+grep -q NSPhotoLibraryAddUsageDescription dm/ios/project.yml
 # The A18 target lets the compiler use instructions that an M1 iPad does not have (nxnative saw SIGILL); M1 is the oldest chip supported
 sed -i.bak 's/-mcpu=apple-a18/-mcpu=apple-m1/' dm/ios/project.yml dm/ios/tools/compile_check.py
 grep -q -- '-mcpu=apple-m1' dm/ios/project.yml
+[ -z "${SKIP_SHADER_TOOLS:-}" ] || exit 0
 # With another Metal compiler than the locked one, build through the project's own wrapper, which still insists on the locked translator
 if ! differing=$(python3 dm/gfx/tools/dmsh_chain.py --check-tools); then
   if [ -z "$differing" ] || grep -vE 'lock file: metal_(macosx|iphoneos): ' <<< "$differing" | grep .; then
