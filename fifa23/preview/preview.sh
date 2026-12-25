@@ -34,7 +34,7 @@ shot() {   # device, name, then the app's settings
   local dev=$1 name=$2; shift 2
   xcrun simctl terminate "$dev" $id 2> /dev/null || true
   env "$@" xcrun simctl launch --stderr="$out/$name.log" "$dev" $id > /dev/null
-  sleep 6
+  sleep "${wait:-8}"
   xcrun simctl io "$dev" screenshot "$out/$name.png" > /dev/null 2>&1
 }
 runtime=$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; print([r["identifier"] for r in json.load(sys.stdin)["runtimes"] if r["isAvailable"] and r["platform"]=="iOS"][-1])')
@@ -48,7 +48,7 @@ print(next(t["identifier"] for n in names for t in reversed(types) if t["name"].
   dev=$(xcrun simctl create "fifa-$kind" "$type" "$runtime")
   xcrun simctl boot "$dev"; xcrun simctl bootstatus "$dev" > /dev/null
   xcrun simctl install "$dev" "$app"
-  shot "$dev" $kind-play SIMCTL_CHILD_DM_LAUNCHER_PAGE=play
+  wait=25 shot "$dev" $kind-play SIMCTL_CHILD_DM_LAUNCHER_PAGE=play
   shot "$dev" $kind-set SIMCTL_CHILD_DM_LAUNCHER_PAGE=set
   shot "$dev" $kind-files SIMCTL_CHILD_DM_LAUNCHER_PAGE=files SIMCTL_CHILD_PREVIEW_MISSING=1 SIMCTL_CHILD_DM_TITLE_ID=01001C8016B4E000
   shot "$dev" $kind-donate SIMCTL_CHILD_DM_LAUNCHER_PAGE=donate

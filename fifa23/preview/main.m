@@ -7,6 +7,15 @@ UIView *dm_gamepad_view(CGRect frame);
 void dm_input_set(uint64_t b, int32_t lx, int32_t ly, int32_t rx, int32_t ry) {}
 void dm_touch_set(const dm_touch *t, int n) {}
 void dm_haptics_apple_controller(int player, GCController *controller) {}
+// The container reader: the preview has no game files, so none of these is reached
+int nxrom_probe_container(void) { return -1; }
+int nxrom_keys_usable(void) { return -1; }
+int nxrom_verify(void) { return -1; }
+int nxrom_content_meta(void) { return -1; }
+int nxrom_open_aoc(void) { return -1; }
+int nxrom_validate_aoc(void) { return -1; }
+void nxrom_close(void) {}
+uint64_t nxrom_title(void) { return 0; }
 static void done(void) {}
 @interface Root : UIViewController
 @end
