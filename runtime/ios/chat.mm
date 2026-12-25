@@ -91,6 +91,10 @@ NSData* PESPhotoJPEG(UIImage* image, CGFloat maxSide, NSUInteger maxBytes)
     UILabel* _online;
     NSTimer* _timer;
     bool _loading;
+    bool _jumping;          // older messages are being fetched to show the one answered
+    NSUInteger _keep;       // how many messages stay loaded
+    long long _flash;       // the message lit up after a jump to it
+    CGPoint _touchAt;       // where the list was last touched, in its own coordinates
     bool _toEnd;            // this phone just posted: show the end after the next load
     NSLayoutConstraint* _bottom;
 }
@@ -101,6 +105,7 @@ NSData* PESPhotoJPEG(UIImage* image, CGFloat maxSide, NSUInteger maxBytes)
         _server = server;
         _device = device;
         _messages = [NSMutableArray array];
+        _keep = 200;
         _images = [NSCache new];
         _images.countLimit = 60;
         _imageLoading = [NSMutableSet set];
@@ -179,7 +184,9 @@ NSData* PESPhotoJPEG(UIImage* image, CGFloat maxSide, NSUInteger maxBytes)
     _table.estimatedRowHeight = 44;
     _table.delegate = self;   // a tap on a photo opens it full screen
     [_table registerClass:UITableViewCell.class forCellReuseIdentifier:@"m"];
-    [_table addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(longPressed:)]];
+    UILongPressGestureRecognizer* press = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(longPressed:)];
+    press.delegate = self;   // it sees every touch first, and notes where it was
+    [_table addGestureRecognizer:press];
     [card addSubview:_table];
 
     _note = [UILabel new];
@@ -198,7 +205,22 @@ NSData* PESPhotoJPEG(UIImage* image, CGFloat maxSide, NSUInteger maxBytes)
     _replyBar.titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     [_replyBar setTitleColor:Lime() forState:UIControlStateNormal];
     _replyBar.hidden = YES;
-    [_replyBar addTarget:self action:@selector(cancelReply) forControlEvents:UIControlEventTouchUpInside];
+    [_replyBar addTarget:self action:@selector(replyBarTapped:event:) forControlEvents:UIControlEventTouchUpInside];
+    _replyBar.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    _replyBar.contentEdgeInsets = UIEdgeInsetsMake(0, 12, 0, 48);
+#pragma clang diagnostic pop
+    UILabel* drop = [UILabel new];   // its place in the bar decides (replyBarTapped)
+    drop.translatesAutoresizingMaskIntoConstraints = NO;
+    drop.text = @"✕";
+    drop.textColor = Lime();
+    drop.font = [UIFont systemFontOfSize:14 weight:UIFontWeightBold];
+    [_replyBar addSubview:drop];
+    [NSLayoutConstraint activateConstraints:@[
+        [drop.centerYAnchor constraintEqualToAnchor:_replyBar.centerYAnchor],
+        [drop.trailingAnchor constraintEqualToAnchor:_replyBar.trailingAnchor constant:-18],
+    ]];
     [card addSubview:_replyBar];
 
     _field = [UITextField new];
@@ -416,7 +438,7 @@ NSData* PESPhotoJPEG(UIImage* image, CGFloat maxSide, NSUInteger maxBytes)
                 s->_lastId = mid;
                 [s->_messages addObject:m];
             }
-            while (s->_messages.count > 200) [s->_messages removeObjectAtIndex:0];
+            while (s->_messages.count > s->_keep) [s->_messages removeObjectAtIndex:0];
             // Read up to here: the launcher's 💬 badge counts from this id.
             if (s->_lastId > [NSUserDefaults.standardUserDefaults doubleForKey:@"chat_last_seen"])
                 [NSUserDefaults.standardUserDefaults setDouble:(double)s->_lastId forKey:@"chat_last_seen"];
@@ -579,8 +601,8 @@ NSData* PESPhotoJPEG(UIImage* image, CGFloat maxSide, NSUInteger maxBytes)
 - (UITableViewCell*)tableView:(UITableView*)tableView cellForRowAtIndexPath:(NSIndexPath*)indexPath
 {
     UITableViewCell* cell = [tableView dequeueReusableCellWithIdentifier:@"m" forIndexPath:indexPath];
-    cell.backgroundColor = UIColor.clearColor;
     NSDictionary* m = _messages[indexPath.row];
+    cell.backgroundColor = _flash && [m[@"id"] longLongValue] == _flash ? [Lime() colorWithAlphaComponent:0.22] : UIColor.clearColor;
     NSString* name = [m[@"name"] isKindOfClass:NSString.class] ? m[@"name"] : @"?";
     NSString* text = [m[@"text"] isKindOfClass:NSString.class] ? m[@"text"] : @"";
     NSDateFormatter* f = [NSDateFormatter new];
@@ -677,7 +699,14 @@ NSData* PESPhotoJPEG(UIImage* image, CGFloat maxSide, NSUInteger maxBytes)
 {
     [tableView deselectRowAtIndexPath:indexPath animated:NO];
     NSDictionary* m = _messages[indexPath.row];
-    if ([m[@"file"] isKindOfClass:NSNumber.class] && [m[@"file"] longLongValue] > 0) {
+    const BOOL hasFile = [m[@"file"] isKindOfClass:NSNumber.class] && [m[@"file"] longLongValue] > 0;
+    if ([m[@"reply_to"] isKindOfClass:NSNumber.class] && [m[@"reply_to"] longLongValue] > 0) {
+        // An answer leads to the message it answers. One with a photo or a file of its own
+        // does so from its first two lines, the name and the ↩️ quote, and opens that below them.
+        const CGFloat down = _touchAt.y - CGRectGetMinY([tableView rectForRowAtIndexPath:indexPath]);
+        if ((!hasFile && ![self imageIdOf:m]) || down < 48) { [self showMessage:[m[@"reply_to"] longLongValue]]; return; }
+    }
+    if (hasFile) {
         [self openFile:m from:[tableView cellForRowAtIndexPath:indexPath]];
         return;
     }
@@ -979,9 +1008,111 @@ NSData* PESPhotoJPEG(UIImage* image, CGFloat maxSide, NSUInteger maxBytes)
     _replyTo = m;
     NSString* name = [m[@"name"] isKindOfClass:NSString.class] ? m[@"name"] : @"";
     NSString* text = [m[@"text"] isKindOfClass:NSString.class] && [m[@"text"] length] ? m[@"text"] : @"📷/📎";
-    [_replyBar setTitle:[NSString stringWithFormat:PESTr(@"  ↩️ ตอบกลับ %@: %@   ✕  "), name, text] forState:UIControlStateNormal];
+    [_replyBar setTitle:[NSString stringWithFormat:PESTr(@"↩️ ตอบกลับ %@: %@"), name, text] forState:UIControlStateNormal];
     _replyBar.hidden = NO;
     [_field becomeFirstResponder];
+}
+
+// The bar shows whom the answer goes to: its ✕ end drops the answer, the rest shows that message.
+- (void)replyBarTapped:(UIButton*)bar event:(UIEvent*)event
+{
+    UITouch* touch = [event touchesForView:bar].anyObject;
+    if (!_replyTo || !touch || [touch locationInView:bar].x > bar.bounds.size.width - 56) { [self cancelReply]; return; }
+    [self showMessage:[_replyTo[@"id"] longLongValue]];
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer*)g shouldReceiveTouch:(UITouch*)touch
+{
+    _touchAt = [touch locationInView:_table];
+    return YES;
+}
+
+// ---- to the message an answer is about ---------------------------------------------
+- (void)showMessage:(long long)wanted
+{
+    if ([self scrollToMessage:wanted] || _jumping) return;
+    // Older than what is loaded: everything from it on is fetched, a hundred at a time.
+    _jumping = true;
+    _note.text = PESTr(@"กำลังหาข้อความนั้น…");
+    [self fetchFrom:wanted after:wanted - 1 found:[NSMutableArray array] pages:0];
+}
+
+- (void)fetchFrom:(long long)wanted after:(long long)after found:(NSMutableArray<NSDictionary*>*)found pages:(int)pages
+{
+    constexpr int kMostPages = 20;
+    NSMutableURLRequest* req = [NSMutableURLRequest requestWithURL:
+        [NSURL URLWithString:[NSString stringWithFormat:@"%@/chat?after=%lld", _server, after]]];
+    req.timeoutInterval = 8;
+    __weak PESChatViewController* weakSelf = self;
+    [[NSURLSession.sharedSession dataTaskWithRequest:req completionHandler:^(NSData* data, NSURLResponse*, NSError* error) {
+        id obj = (data && !error) ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            PESChatViewController* s = weakSelf;
+            if (!s) return;
+            NSArray* list = [obj isKindOfClass:NSDictionary.class] ? obj[@"messages"] : nil;
+            const long long first = s->_messages.count ? [s->_messages.firstObject[@"id"] longLongValue] : 0;
+            if (![list isKindOfClass:NSArray.class] || !first) {
+                s->_jumping = false;
+                s->_note.text = PESTr(@"เชื่อมต่อไม่ได้ ลองใหม่");
+                return;
+            }
+            long long last = after;
+            for (NSDictionary* m in list) {
+                if (![m isKindOfClass:NSDictionary.class]) continue;
+                last = [m[@"id"] longLongValue];
+                if (last < first) [found addObject:m];
+            }
+            // A deleted one is not in the answer; there is nothing to go to then.
+            const BOOL there = found.count && [found.firstObject[@"id"] longLongValue] == wanted;
+            if (!there || (last < first && last > after && pages + 1 >= kMostPages)) {
+                s->_jumping = false;
+                s->_note.text = there ? PESTr(@"ข้อความนั้นเก่าเกินไป") : PESTr(@"ข้อความนั้นถูกลบไปแล้ว");
+                return;
+            }
+            if (last < first && last > after) {
+                [s fetchFrom:wanted after:last found:found pages:pages + 1];
+                return;
+            }
+            s->_jumping = false;
+            [s->_messages insertObjects:found atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, found.count)]];
+            s->_keep = MAX(s->_keep, s->_messages.count + 200);
+            [s->_table reloadData];
+            [s scrollToMessage:wanted];
+            s->_note.text = PESTr(@"สุภาพกันนะครับ · กดค้างที่ข้อความเพื่อรีแอ็กหรือก๊อป");
+        });
+    }] resume];
+}
+
+- (NSInteger)rowOfMessage:(long long)wanted
+{
+    for (NSUInteger i = 0; i < _messages.count; i++)
+        if ([_messages[i][@"id"] longLongValue] == wanted) return (NSInteger)i;
+    return -1;
+}
+
+// Puts a loaded message in the middle of the list and lights it up for a moment.
+- (BOOL)scrollToMessage:(long long)wanted
+{
+    const NSInteger row = [self rowOfMessage:wanted];
+    if (row < 0) return NO;
+    NSIndexPath* path = [NSIndexPath indexPathForRow:row inSection:0];
+    _flash = wanted;
+    // Rows measure themselves as they appear: the second jump lands exactly.
+    for (int i = 0; i < 2; i++) {
+        [_table scrollToRowAtIndexPath:path atScrollPosition:UITableViewScrollPositionMiddle animated:NO];
+        [_table layoutIfNeeded];
+    }
+    [_table cellForRowAtIndexPath:path].backgroundColor = [Lime() colorWithAlphaComponent:0.22];
+    __weak PESChatViewController* weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, int64_t(1.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        PESChatViewController* s = weakSelf;
+        if (!s || s->_flash != wanted) return;
+        s->_flash = 0;
+        const NSInteger now = [s rowOfMessage:wanted];
+        UITableViewCell* cell = now < 0 ? nil : [s->_table cellForRowAtIndexPath:[NSIndexPath indexPathForRow:now inSection:0]];
+        [UIView animateWithDuration:0.4 animations:^{ cell.backgroundColor = UIColor.clearColor; }];
+    });
+    return YES;
 }
 
 - (void)cancelReply

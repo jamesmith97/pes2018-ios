@@ -5,7 +5,7 @@
 
 @interface PESChatViewController : UIViewController <UITableViewDataSource, UITableViewDelegate, UITextFieldDelegate,
                                                  UIImagePickerControllerDelegate, UINavigationControllerDelegate,
-                                                 UIDocumentPickerDelegate>
+                                                 UIDocumentPickerDelegate, UIGestureRecognizerDelegate>
 // The worker's address without a trailing slash, and this device's id (32 hex).
 - (instancetype)initWithServer:(NSString*)server device:(NSString*)device;
 // Opened during a match: a panel on the right that leaves the picture in view.
