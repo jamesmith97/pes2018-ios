@@ -1,8 +1,8 @@
 {
-  "latest_build": 145,
+  "latest_build": 153,
   "version": "1.0.0",
-  "notes": "• แก้เกมค้างหรือเด้งตอนเปิด เมื่อลงแพทช์ 26/27 ไม่ครบทุกชิ้น\n• ภาพนักเตะ ลูกบอล และสนามคมขึ้น เมื่อเปิด FXAA คู่กับโหมดที่มี +\n• เพิ่มความละเอียด 1350p+ สำหรับเครื่องแรม 8 GB ขึ้นไป (กินแบตและร้อนกว่า 1080p+)\n• คีย์ใช้ได้ไม่จำกัดจำนวนเครื่องแล้ว",
-  "url": "https://gofile.io/d/E3Yq7Gnd",
+  "notes": "• หน้าตาใหม่สไตล์ iOS 27 ปุ่มและการ์ดเป็นกระจกใส (iOS 26 ขึ้นไป)\n• ปุ่มแจ้งบัคแบบใหม่ เขียนข้อความและแนบรูปได้ 3 รูป ส่งถึงผู้พัฒนาทันที\n• แก้ภาพบางส่วนหายในเครื่องแรมน้อย\n• โหลดแพทช์ 26/27 ได้แม้เน็ตบล็อก GitHub ผ่านลิงก์สำรอง",
+  "url": "https://gofile.io/d/5GWPiNeM",
   "stats_url": "https://pes18-stats.nanthawatcharoenpon-nc.workers.dev",
   "contact_url": "https://www.facebook.com/share/1QceqqpiMt/",
   "donate_qr_url": "https://github.com/jamesmith97/pes2018-ios/releases/download/Patch-thai/donate-qr.jpg",
