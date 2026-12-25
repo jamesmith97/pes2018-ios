@@ -37,6 +37,10 @@ jobs:
   preview:
     runs-on: macos-26   # macos-15-intel also builds this, but its simulators take over 15 minutes
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [pad, phone]
     steps:
       - uses: actions/checkout@v4
       - name: Source
@@ -54,14 +58,14 @@ jobs:
       - name: Pictures
         if: always()
         timeout-minutes: 15
-        run: bash fifa23/preview/preview.sh "$RUNNER_TEMP/tl" "$RUNNER_TEMP/shots"
-      - uses: actions/upload-artifact@v4
+        run: bash fifa23/preview/preview.sh "$RUNNER_TEMP/tl" "$RUNNER_TEMP/shots" ${{ matrix.kind }}
+      - name: Send the pictures to the private release
         if: always()
-        with:
-          name: preview
-          path: ${{ runner.temp }}/shots
-          if-no-files-found: ignore
-          retention-days: 14
+        run: |
+          [ -d "$RUNNER_TEMP/shots" ] || exit 0
+          gh release view fifa23-preview --repo "$RELEASE_REPO" > /dev/null 2>&1 || gh release create fifa23-preview --repo "$RELEASE_REPO" --prerelease \
+            --title "FIFA 23 launcher pictures" --notes "The launcher and touch buttons on simulated devices; each run replaces them." || true
+          gh release upload fifa23-preview "$RUNNER_TEMP"/shots/* --repo "$RELEASE_REPO" --clobber
   build:
     needs: inputs
     # GitHub had no free xcode-27 machine twice on 24 December, so this uses macos-26 and its older Metal compiler.

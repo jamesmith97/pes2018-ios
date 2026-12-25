@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds the launcher and the touch buttons alone for the iOS simulator and takes a picture of each screen on an iPad and an iPhone.
-# Usage: preview.sh <patched touchline23 checkout> <folder for the pictures>
+# Usage: preview.sh <patched touchline23 checkout> <folder for the pictures> [pad|phone]
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); src=$1; out=$2; id=com.jpcphone.fifa23.preview
 mkdir -p "$out"; app=$(mktemp -d)/Preview.app; mkdir -p "$app/dm"
@@ -38,7 +38,7 @@ shot() {   # device, name, then the app's settings
   xcrun simctl io "$dev" screenshot "$out/$name.png" > /dev/null 2>&1
 }
 runtime=$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; print([r["identifier"] for r in json.load(sys.stdin)["runtimes"] if r["isAvailable"] and r["platform"]=="iOS"][-1])')
-for kind in pad phone; do
+for kind in ${3:-pad phone}; do
   type=$(xcrun simctl list devicetypes -j | python3 -c '
 import json, sys
 names = {"pad": ("iPad Air 11-inch", "iPad Pro 11-inch"), "phone": ("iPhone 16 Plus", "iPhone 15 Pro Max", "iPhone 17 Pro Max")}[sys.argv[1]]
