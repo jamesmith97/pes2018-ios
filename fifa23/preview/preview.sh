@@ -20,7 +20,7 @@ cat > "$app/Info.plist" <<P
 <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationLandscapeRight</string></array>
 </dict></plist>
 P
-sdk=$(xcrun --sdk iphonesimulator --show-sdk-path); target=arm64-apple-ios26.0-simulator; obj=$(mktemp -d)
+sdk=$(xcrun --sdk iphonesimulator --show-sdk-path); target=$(uname -m)-apple-ios26.0-simulator; obj=$(mktemp -d)
 inc=$(find "$src/dm" -name game_profile.h -exec dirname {} \; | head -1)
 for f in "$src/dm/ios/Sources/DmGamepad.m" "$here/main.m"; do
   xcrun clang -target $target -isysroot "$sdk" -fobjc-arc -w -I"$src/dm/host" -I"$inc" -I"$src/dm/ios/Sources" -c "$f" -o "$obj/$(basename "$f" .m).o"

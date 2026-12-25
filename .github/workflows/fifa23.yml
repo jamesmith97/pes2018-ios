@@ -35,16 +35,25 @@ jobs:
           echo "files: $n"; echo "ready=$ready" >> "$GITHUB_OUTPUT"
   # The launcher and the touch buttons on simulated devices, without game files: pictures to look at
   preview:
-    runs-on: macos-26
+    # Intel, because GitHub has had few free Apple silicon machines since 24 December
+    runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Source
         run: |
+          xcode=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
+          echo "$xcode"; xcrun simctl list runtimes
           git clone -q https://github.com/ohxiaoguang/touchline23 "$RUNNER_TEMP/tl"
           git -C "$RUNNER_TEMP/tl" checkout -q "$TL_REV"
           SKIP_SHADER_TOOLS=1 bash fifa23/patch_source.sh "$RUNNER_TEMP/tl"
+      - name: Compile check
+        run: python3 "$RUNNER_TEMP/tl/dm/ios/tools/compile_check.py"
+        env:
+          GAME: 01001C8016B4E000
       - name: Pictures
+        if: always()
         run: bash fifa23/preview/preview.sh "$RUNNER_TEMP/tl" "$RUNNER_TEMP/shots"
       - uses: actions/upload-artifact@v4
         if: always()
