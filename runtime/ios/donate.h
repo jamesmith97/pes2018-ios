@@ -5,5 +5,7 @@
 #import <UIKit/UIKit.h>
 
 @interface PESDonateViewController : UIViewController
-- (instancetype)initWithURL:(NSURL*)url;
+// abroad: the owner's page for people without a Thai bank ("donate_url" in the same
+// file), opened in the browser; nil leaves its button out.
+- (instancetype)initWithURL:(NSURL*)url abroad:(NSURL*)abroad;
 @end

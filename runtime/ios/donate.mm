@@ -16,15 +16,17 @@ namespace
 @implementation PESDonateViewController
 {
     NSURL* _url;
+    NSURL* _abroad;
     UIImageView* _image;
     UILabel* _note;
     UIButton* _save;
 }
 
-- (instancetype)initWithURL:(NSURL*)url
+- (instancetype)initWithURL:(NSURL*)url abroad:(NSURL*)abroad
 {
     if ((self = [super initWithNibName:nil bundle:nil])) {
         _url = url;
+        _abroad = abroad;
         self.modalPresentationStyle = UIModalPresentationOverFullScreen;
         self.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
     }
@@ -90,6 +92,25 @@ namespace
     [close addTarget:self action:@selector(closeTapped) forControlEvents:UIControlEventTouchUpInside];
     [card addSubview:close];
 
+    UIButton* abroad = nil;
+    if (_abroad) {
+        abroad = [UIButton buttonWithType:UIButtonTypeSystem];
+        abroad.translatesAutoresizingMaskIntoConstraints = NO;
+        // English in both languages: it is for players who do not read Thai.
+        [abroad setTitle:@"Support from outside Thailand" forState:UIControlStateNormal];
+        [abroad setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+        abroad.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+        abroad.titleLabel.adjustsFontSizeToFitWidth = YES;
+        abroad.titleLabel.minimumScaleFactor = 0.7;
+        PESSymbol(abroad, @"globe", Lime());
+        abroad.backgroundColor = [UIColor colorWithWhite:1 alpha:0.1];
+        abroad.layer.cornerRadius = 19;
+        abroad.layer.borderWidth = 1;
+        abroad.layer.borderColor = [Lime() colorWithAlphaComponent:0.5].CGColor;
+        [abroad addTarget:self action:@selector(abroadTapped) forControlEvents:UIControlEventTouchUpInside];
+        [card addSubview:abroad];
+    }
+
     UILayoutGuide* safe = self.view.safeAreaLayoutGuide;
     NSLayoutConstraint* tall = [card.heightAnchor constraintEqualToAnchor:safe.heightAnchor constant:-24];
     tall.priority = UILayoutPriorityDefaultHigh;
@@ -109,7 +130,7 @@ namespace
         [_note.topAnchor constraintEqualToAnchor:_image.bottomAnchor constant:8],
         [_note.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:14],
         [_note.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-14],
-        [_save.topAnchor constraintEqualToAnchor:_note.bottomAnchor constant:10],
+        [_save.topAnchor constraintEqualToAnchor:(abroad ?: _note).bottomAnchor constant:10],
         [_save.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:14],
         [_save.heightAnchor constraintEqualToConstant:40],
         [close.topAnchor constraintEqualToAnchor:_save.topAnchor],
@@ -119,6 +140,13 @@ namespace
         [close.heightAnchor constraintEqualToConstant:40],
         [close.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-14],
     ]];
+    if (abroad)
+        [NSLayoutConstraint activateConstraints:@[
+            [abroad.topAnchor constraintEqualToAnchor:_note.bottomAnchor constant:10],
+            [abroad.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:14],
+            [abroad.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-14],
+            [abroad.heightAnchor constraintEqualToConstant:38],
+        ]];
     // The picture is about as tall as wide; keep it square-ish within the card.
     [_image.heightAnchor constraintEqualToAnchor:_image.widthAnchor multiplier:0.93].active = YES;
     NSLayoutConstraint* wide = [_image.widthAnchor constraintEqualToAnchor:card.widthAnchor constant:-28];
@@ -158,6 +186,8 @@ namespace
         });
     }] resume];
 }
+
+- (void)abroadTapped { [UIApplication.sharedApplication openURL:_abroad options:@{} completionHandler:nil]; }
 
 - (void)saveTapped
 {

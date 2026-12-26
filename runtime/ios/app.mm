@@ -6364,6 +6364,9 @@ static NSString* PESSizeText(unsigned long long n)
                     NSString* donate = [obj[@"donate_qr_url"] isKindOfClass:NSString.class] ? obj[@"donate_qr_url"] : nil;
                     if ([donate hasPrefix:@"https://"]) [ud setObject:donate forKey:@"donate_qr_url"];
                     else [ud removeObjectForKey:@"donate_qr_url"];
+                    NSString* abroad = [obj[@"donate_url"] isKindOfClass:NSString.class] ? obj[@"donate_url"] : nil;
+                    if ([abroad hasPrefix:@"https://"]) [ud setObject:abroad forKey:@"donate_url"];
+                    else [ud removeObjectForKey:@"donate_url"];
                     // The shared online server ("host" or "host:port", tools/pes18-server),
                     // used by the online test on the next PLAY.
                     NSString* online = [obj[@"online_server"] isKindOfClass:NSString.class] ? obj[@"online_server"] : nil;
@@ -6413,7 +6416,9 @@ static NSString* PESSizeText(unsigned long long n)
 {
     NSURL* url = [self donateURL];
     if (!url || self.presentedViewController) return;
-    [self presentViewController:[[PESDonateViewController alloc] initWithURL:url] animated:YES completion:nil];
+    NSString* abroad = [NSUserDefaults.standardUserDefaults stringForKey:@"donate_url"];
+    [self presentViewController:[[PESDonateViewController alloc] initWithURL:url
+        abroad:[abroad hasPrefix:@"https://"] ? [NSURL URLWithString:abroad] : nil] animated:YES completion:nil];
 }
 
 // "by JPCPhone" / "👈 ติดต่อสอบถาม": open the owner's page (the Facebook app takes
