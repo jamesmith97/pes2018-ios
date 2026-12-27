@@ -73,6 +73,7 @@ PPC_FUNC(__imp__KeDelayExecutionThread)
 {
     // (processorMode, alertable, intervalPtr) -- 100ns, negative = relative
     if (ctx.r4.u32 && kernel::DeliverUserApcs(ctx)) { ctx.r3.u64 = X_STATUS_USER_APC; return; }
+    kernel::Pulse();
     auto* interval = GuestPtr<be64>(ctx.r5.u32);
     if (interval)
     {

@@ -10,9 +10,11 @@
 #include "../crash.h"
 #include "../diagnostics.h"
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <cstdio>
 #include <mutex>
+#include <thread>
 #include <vector>
 #include "trace.h"
 
@@ -29,6 +31,10 @@ namespace
         std::atomic<uint32_t> callers[4]{ 0, 0, 0, 0 };
         std::atomic<bool>     timed{ false };
         const char* thread = nullptr;
+        std::atomic<uint32_t> pulse{ 0 };       // kernel::Pulse
+        uint32_t lastPulse = 0;                 // at the report before, under g_waitLock
+        const PPCContext* context = nullptr;    // while the thread runs, under g_waitLock
+        uint32_t stackBase = 0, stackEnd = 0;
     };
 
     std::mutex g_waitLock;
@@ -51,6 +57,7 @@ namespace
         WaitRecord& w;
         Blocked(uint32_t handle, uint32_t lr, uint32_t r1, bool timed) : w(MyWait())
         {
+            w.pulse.fetch_add(1, std::memory_order_relaxed);
             w.callers[0].store(lr, std::memory_order_relaxed);
             uint32_t frame = r1;
             for (int i = 1; i < 4 && frame; i++)
@@ -69,6 +76,43 @@ namespace
         }
         ~Blocked() { w.handle.store(0, std::memory_order_release); }
     };
+
+    // The thread runs on while its registers are read, so a frame can be half made: every
+    // step has to stay inside the thread's stack and go up.
+    void LogRunning(const WaitRecord& w)
+    {
+        char line[400];
+        int at = std::snprintf(line, sizeof line, "%08X", uint32_t(w.context->lr));
+        uint32_t frame = w.context->r1.u32;
+        for (int i = 0; i < 24 && at < int(sizeof line) - 16; i++)
+        {
+            if (frame < w.stackBase || frame + 4 > w.stackEnd || (frame & 7)) break;
+            const uint32_t next = uint32_t(*GuestPtr<be32>(frame));
+            if (next <= frame || next > w.stackEnd) break;
+            at += std::snprintf(line + at, sizeof line - at, " <- %08X", uint32_t(*GuestPtr<be32>(next - 8)));
+            frame = next;
+        }
+        LOGW("stuck: %s has not waited since the last report; it is in %s", w.thread ? w.thread : "(unnamed)", line);
+    }
+
+    // Holds g_waitLock.
+    void ReportRunning()
+    {
+        static int reported = 0;
+        for (WaitRecord* w : g_waitRecords)
+        {
+            const uint32_t pulse = w->pulse.load(std::memory_order_relaxed);
+            const bool quiet = pulse == w->lastPulse;
+            w->lastPulse = pulse;
+            if (!quiet || !w->context || w->handle.load(std::memory_order_acquire) || reported >= 40) continue;
+            reported++;
+            for (int i = 0; i < 4; i++)
+            {
+                if (i) std::this_thread::sleep_for(std::chrono::milliseconds(7));
+                LogRunning(*w);
+            }
+        }
+    }
 
     const int64_t* ReadTimeout(uint32_t addr, int64_t& storage)
     {
@@ -263,7 +307,19 @@ void kernel::ReportWaits()
         }
     }
     if (any) LOGW("sync: --------------------------------");
+    ReportRunning();
 }
+
+void kernel::WatchThread(const void* context, uint32_t stackBase, uint32_t stackEnd)
+{
+    WaitRecord& mine = MyWait();
+    std::lock_guard g(g_waitLock);
+    mine.context = static_cast<const PPCContext*>(context);
+    mine.stackBase = stackBase;
+    mine.stackEnd = stackEnd;
+}
+
+void kernel::Pulse() { MyWait().pulse.fetch_add(1, std::memory_order_relaxed); }
 
 PPC_FUNC(__imp__NtWaitForMultipleObjectsEx)
 {

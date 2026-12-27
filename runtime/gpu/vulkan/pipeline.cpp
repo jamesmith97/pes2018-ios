@@ -51,11 +51,18 @@ void vk::pipeline::OnDeviceLost(void (*)(const char*)) {}
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
+#if defined(PES17_IOS)
+#include <pthread.h>
+#include <unistd.h>
+#endif
 #ifdef PES17_ANDROID
 #include "../../android/android.h"
 #endif
@@ -811,15 +818,9 @@ namespace
         return !(value && value[0] == '0');
     }
 
-    void CreateCache()
+    // What the last runs left on the disk, or nothing.
+    std::vector<uint8_t> ReadCacheFile()
     {
-        std::lock_guard lock(vk::pipeline::CacheMutex());
-        if (env::Flag("PES17_NO_PIPELINE_CACHE"))
-        {
-            LOGI("pipeline: VkPipelineCache bypassed (PES17_NO_PIPELINE_CACHE)");
-            return;
-        }
-
         std::vector<uint8_t> initial;
         // PES17_PERSIST_PIPELINE_CACHE=0 keeps it to this session (see PersistCache above),
         // which still lets pipelines that share shaders reuse each other's ISA.
@@ -879,7 +880,65 @@ namespace
         {
             LOGI("pipeline: the pipeline cache is not kept across runs (PES17_PERSIST_PIPELINE_CACHE=0)");
         }
+        return initial;
+    }
 
+#if defined(PES17_IOS)
+    // MoltenVK turns every shader in the saved cache into a Metal library before
+    // vkCreatePipelineCache returns, one after another. After an update of the app iOS has
+    // forgotten the compiled ones, and with a 43 MB cache the game stood still at "Initializing
+    // Vulkan presentation pipeline" (report 66). So the game starts with an empty
+    // cache, and the saved one joins it when it is ready.
+    std::atomic<bool> g_cacheLoading{ false };
+
+    void LoadCacheBehind()
+    {
+        g_cacheLoading.store(true);
+        std::thread([] {
+            pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
+            const auto start = std::chrono::steady_clock::now();
+            VkPipelineCache saved = VK_NULL_HANDLE;
+            size_t size = 0;
+            {
+                const std::vector<uint8_t> data = ReadCacheFile();
+                size = data.size();
+                VkPipelineCacheCreateInfo info{ VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO };
+                info.initialDataSize = size;
+                info.pInitialData = data.data();
+                if (size && vkCreatePipelineCache(g.device, &info, nullptr, &saved) != VK_SUCCESS)
+                {
+                    LOGW("pipeline: driver rejected pipeline cache data");
+                    saved = VK_NULL_HANDLE;
+                }
+            }
+            if (saved)
+            {
+                std::lock_guard lock(vk::pipeline::CacheMutex());
+                vkMergePipelineCaches(g.device, g.cache, 1, &saved);
+                vkDestroyPipelineCache(g.device, saved, nullptr);
+                LOGI("pipeline: %zu KB of saved pipeline cache joined in after %lld ms", size / 1024,
+                     (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
+                         std::chrono::steady_clock::now() - start).count());
+            }
+            g_cacheLoading.store(false);
+        }).detach();
+    }
+#endif
+
+    void CreateCache()
+    {
+        std::lock_guard lock(vk::pipeline::CacheMutex());
+        if (env::Flag("PES17_NO_PIPELINE_CACHE"))
+        {
+            LOGI("pipeline: VkPipelineCache bypassed (PES17_NO_PIPELINE_CACHE)");
+            return;
+        }
+
+#if defined(PES17_IOS)
+        VkPipelineCacheCreateInfo empty{ VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO };
+        if (vkCreatePipelineCache(g.device, &empty, nullptr, &g.cache) == VK_SUCCESS) LoadCacheBehind();
+#else
+        const std::vector<uint8_t> initial = ReadCacheFile();
         VkPipelineCacheCreateInfo info{ VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO };
         info.initialDataSize = initial.size();
         info.pInitialData = initial.empty() ? nullptr : initial.data();
@@ -894,6 +953,7 @@ namespace
         {
             LOGI("pipeline: successfully loaded and verified %zu KB of persistent pipeline cache", initial.size() / 1024);
         }
+#endif
     }
 
     void SaveCache()
@@ -903,6 +963,9 @@ namespace
         if (!PersistCache()) return;
         const char* path = CachePath();
         if (!path || !g.cache) return;
+#if defined(PES17_IOS)
+        if (g_cacheLoading.load()) return;   // the file holds more than this cache does yet
+#endif
         // The driver's blob is copied under the lock the compiles also take, and
         // the file is written after it is let go: a 2 MB write to flash held a
         // lock every pipeline build waits on, and a draw waits on those.
@@ -1011,6 +1074,16 @@ bool vk::pipeline::Initialise(void* device, void* physical, void* queue, uint32_
 void vk::pipeline::Shutdown()
 {
     if (!g.device) return;
+#if defined(PES17_IOS)
+    // The driver cannot be told to stop loading, and the device must not go away under it.
+    for (int i = 0; i < 30 && g_cacheLoading.load(); i++)
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    if (g_cacheLoading.load())
+    {
+        LOGI("pipeline: the saved cache is still loading; leaving without taking the device down");
+        _exit(0);
+    }
+#endif
     SaveCache();
     if (g.cache) vkDestroyPipelineCache(g.device, g.cache, nullptr);
     if (g.layout) vkDestroyPipelineLayout(g.device, g.layout, nullptr);

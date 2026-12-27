@@ -276,7 +276,9 @@ int pes17::Run(int argc, char** argv)
     StartArrivalDeadline();
     LOGI("entering guest at %08X (stack %08X..%08X)", entry, stackBase, stackTop);
     LOGI("--------------------------------------------------");
+    kernel::WatchThread(&ctx, stackBase, stackBase + kStackSize);
     fn(ctx, guest::Base());
+    kernel::WatchThread(nullptr, 0, 0);
     LOGI("--------------------------------------------------");
     LOGI("guest returned, r3 = %08X", ctx.r3.u32);
 

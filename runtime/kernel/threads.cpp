@@ -143,6 +143,7 @@ namespace
             char label[64];
             std::snprintf(label, sizeof label, "guest thread %u (routine %08X)", threadId, startAddress);
             crash::RegisterThread(label);
+            kernel::WatchThread(&ctx, stackBase, stackBase + stackSize);
 
             uint32_t status = 0;
             try
@@ -156,6 +157,7 @@ namespace
                 status = t.status;
                 LOGK("thread %u terminated itself (%u)", threadId, t.status);
             }
+            kernel::WatchThread(nullptr, 0, 0);
             crash::UnregisterThread();
             // The stack goes back to the bank; the thread block stays, since a
             // waiter reads the exit status out of its KTHREAD afterwards.

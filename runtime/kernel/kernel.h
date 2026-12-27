@@ -22,6 +22,11 @@ namespace kernel
 
     // The threads blocked in a kernel wait, and on what: for the watchdog.
     void ReportWaits();
+    // A guest thread that neither waits nor yields from one report to the next is running
+    // in circles: ReportWaits then says where. A thread is named with its PPCContext and its
+    // stack, and with no context when it ends; Pulse is called as it waits, sleeps or yields.
+    void WatchThread(const void* context, uint32_t stackBase, uint32_t stackEnd);
+    void Pulse();
 
     void Initialise(const std::filesystem::path& gameRoot);
     const std::filesystem::path& GameRoot();

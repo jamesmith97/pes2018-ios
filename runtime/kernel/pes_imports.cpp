@@ -307,6 +307,7 @@ PPC_FUNC(__imp__NtYieldExecution)
                  ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, line);
         }
     }
+    kernel::Pulse();
     kernel::YieldBackoff(); ctx.r3.u64 = X_STATUS_SUCCESS;
 }
 
