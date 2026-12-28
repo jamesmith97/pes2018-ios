@@ -1,8 +1,8 @@
 {
-  "latest_build": 159,
+  "latest_build": 161,
   "version": "1.0.0",
-  "notes": "• แก้เกมปิดเองระหว่างแข่ง ในเครื่องแรมน้อย เช่น iPhone 11 และ iPhone 12\n• ลงแพทช์ 26/27 แล้วลงเซฟ 26/27 ให้อัตโนมัติ\n• ล็อกอนาล็อกซ้ายให้อยู่กับที่ได้ กด แก้ไข > ล็อกสติ๊ก\n• แชท: กดข้อความตอบกลับแล้วเด้งไปข้อความต้นทาง\n• ไฟล์ log เหลือแค่ 2 ไฟล์ ไม่กินที่เครื่อง",
-  "url": "https://gofile.io/d/lT8Be3zJ",
+  "notes": "• แก้กดเล่นแล้วค้างที่หน้าแรกหลังอัพเดทแอพ\n• เพิ่มช่องทางสนับสนุนสำหรับผู้เล่นต่างประเทศ\n• ถ้ากดข้ามแมตช์ใน Master League แล้วโหลดค้าง รอสัก 1 นาที แล้วเปิดแอพใหม่ กดแจ้งบัคส่งมาได้เลย",
+  "url": "https://gofile.io/d/N0kePtOY",
   "stats_url": "https://pes18-stats.nanthawatcharoenpon-nc.workers.dev",
   "contact_url": "https://www.facebook.com/share/1QceqqpiMt/",
   "donate_qr_url": "https://github.com/jamesmith97/pes2018-ios/releases/download/Patch-thai/donate-qr.jpg",
