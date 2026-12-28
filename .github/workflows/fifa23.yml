@@ -4,7 +4,7 @@
 name: FIFA23 build
 on:
   push:
-    branches: [claude/project-thread-26uks9]
+    branches: [claude/project-thread-70fcgg]
     paths: ['.github/workflows/fifa23.yml', 'fifa23/**']
 permissions:
   contents: read
@@ -73,7 +73,7 @@ jobs:
     runs-on: macos-26
     env:
       READY: ${{ needs.inputs.outputs.ready }}
-    timeout-minutes: 120
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
       - name: Tools
@@ -107,7 +107,12 @@ jobs:
           KEYS: ${{ secrets.FIFA23_PROD_KEYS }}
         run: |
           mkdir "$RUNNER_TEMP/game"
-          gh release download game-files-fifa23 --repo "$RELEASE_REPO" --dir "$RUNNER_TEMP/game"
+          # touchline23 cannot use the extra commentary packs, so they are left out to save time and disk
+          gh release view game-files-fifa23 --repo "$RELEASE_REPO" --json assets --jq '.assets[].name | select(contains("Commentary") | not)' > "$RUNNER_TEMP/names"
+          while IFS= read -r name; do
+            gh release download game-files-fifa23 --repo "$RELEASE_REPO" --dir "$RUNNER_TEMP/game" --pattern "$name" < /dev/null
+          done < "$RUNNER_TEMP/names"
+          rm "$RUNNER_TEMP/names"
           bash fifa23/join_parts.sh "$RUNNER_TEMP/game"
           (umask 077; printf '%s\n' "$KEYS" > "$RUNNER_TEMP/prod.keys")
           df -h /System/Volumes/Data
