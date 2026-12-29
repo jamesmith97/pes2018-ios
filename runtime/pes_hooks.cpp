@@ -1199,3 +1199,53 @@ GUEST_HOOK(82645348)
         LOGI("goal scene: skipped by the player, state %u -> %u", state, Word(manager + 0x1C10));
     }
 }
+
+// ---- a Master League news item that never finds its second player ----------------
+// sub_8307B5D0 picks a player of a team for a news item (r3 -> where his id goes, r5 the
+// team, r6 out of how many of its best). An item about two players (sub_83076440 and its
+// like) asks again until the second differs from the first, without end. After a skipped
+// match a team can have a single one that fits: every answer is the same then, and the
+// loading after the match never finished (player reports 39, 65 and 68). When the same
+// place in the code gets the same answer that often in a row, chance is ruled out, and
+// another player of the same team is given instead.
+GUEST_HOOK(8307B5D0)
+{
+    struct Asked { uint32_t lr, sp, team; uint64_t answer; uint32_t times; };
+    static thread_local Asked last{};
+    constexpr uint32_t kPatience = 64;      // of three players, 64 times the same by chance: 1 in 10^30
+
+    const uint32_t out = ctx.r3.u32, team = ctx.r5.u32, best = ctx.r6.u32;
+    const uint32_t lr = uint32_t(ctx.lr), sp = ctx.r1.u32;
+    GUEST_ORIG(8307B5D0)(ctx, base);
+    const uint64_t answer = *GuestPtr<be64>(out);
+    if (last.lr != lr || last.sp != sp || last.team != team || last.answer != answer)
+    {
+        last = { lr, sp, team, answer, 1 };
+        return;
+    }
+    if (++last.times < kPatience) return;
+
+    // A player's id is its first 16 bits and its last 32; what lies between is padding.
+    const auto same = [](uint64_t a, uint64_t b) { return (a >> 48) == (b >> 48) && uint32_t(a) == uint32_t(b); };
+    const uint64_t nobody = *GuestPtr<be64>(0x83D7B61C);
+    PPCContext call = ctx;                  // the answer in ctx stays as it is
+    sub_831CB940(call, base);               // the title's databases
+    call.r3.u64 = Word(call.r3.u32 + 48);
+    call.r4.u64 = team;
+    sub_831D1F58(call, base);               // the team: up to 32 ids at 248, their number at 808
+    const uint32_t record = call.r3.u32;
+    const uint32_t count = record ? std::min<uint32_t>(*GuestPtr<be16>(record + 808) & 0x7F, 32) : 0;
+    uint64_t other = nobody;
+    // Further down the list each time, should the caller turn this one away too.
+    for (uint32_t i = 0; i < count; i++)
+    {
+        const uint64_t id = *GuestPtr<be64>(record + 248 + (last.times + i) % count * 8);
+        if (same(id, answer) || same(id, nobody)) continue;
+        other = id;
+        break;
+    }
+    *GuestPtr<be64>(out) = other;
+    if (last.times == kPatience)
+        LOGW("news: team %08X has one player for this item (best of %u, %u in the squad), asked from %08X; another one is taken",
+             team, best, count, lr);
+}

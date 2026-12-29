@@ -1006,13 +1006,17 @@ static __weak PESTouchControls* g_controls;   // for +tapStart
     place("SWITCH", _pass.centre.x - _pass.radius * 1.15, _pass.centre.y - _pass.radius - smallR * 1.6, smallR);
     place("CANCEL", _shoot.centre.x + _shoot.radius * 0.95, _shoot.centre.y - _shoot.radius - smallR * 1.6, smallR);
 
-    // The top middle: BACK, START, and the layout buttons.
-    place("TACTICS", w * 0.5 - smallR * 5.4, top, smallR);
-    place("BACK", w * 0.5 - smallR * 1.8, top, smallR);
-    place("START", w * 0.5 + smallR * 1.8, top, smallR);
-    place("PAD", w * 0.5 + smallR * 5.4, top, smallR);
-    place("EDIT", w * 0.5 + smallR * 9.0, top, smallR);
-    place("RESET", w * 0.5 - smallR * 9.0, top, smallR);
+    // The top middle: BACK, START, and the layout buttons. An iPad's sides are tall for
+    // their width, so the row is drawn in where it would run under LB and RB: EDIT and RB
+    // stood on one spot there, and EDIT could hardly be pressed.
+    const CGFloat side = std::max(safe.left, safe.right) + 18 + shoulder * 4.4 + smallR + 10;
+    const CGFloat step = std::clamp<CGFloat>((w * 0.5 - side) / 9.0, smallR * 0.6, smallR);
+    place("TACTICS", w * 0.5 - step * 5.4, top, smallR);
+    place("BACK", w * 0.5 - step * 1.8, top, smallR);
+    place("START", w * 0.5 + step * 1.8, top, smallR);
+    place("PAD", w * 0.5 + step * 5.4, top, smallR);
+    place("EDIT", w * 0.5 + step * 9.0, top, smallR);
+    place("RESET", w * 0.5 - step * 9.0, top, smallR);
     place("SIZE −", w * 0.5 - smallR * 2.6, top + smallR * 2.8, smallR);
     place("SIZE +", w * 0.5 + smallR * 2.6, top + smallR * 2.8, smallR);
     place("LOCK", w * 0.5, top + smallR * 2.8, smallR);
