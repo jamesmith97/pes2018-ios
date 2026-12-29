@@ -343,9 +343,65 @@ namespace vk::renderer::detail
         LOGI("renderer: released %zu idle resolve images (%llu MB)", idle.size(), (unsigned long long)(bytes >> 20));
     }
 
+    // The 256x256 pictures the title composes once for each player on the pitch while a match
+    // loads: kit, skin and hair of the model it draws from the match camera. One that comes out
+    // empty is a player in black without a head for the whole match, so the last load's are
+    // kept in mind and summed up every minute, for a report sent long after the load.
+    struct KitComposition
+    {
+        uint32_t va = 0;
+        uint64_t frame = 0;
+        bool empty = false;
+        kernel::BankBlock block;
+    };
+    std::vector<KitComposition> g_kitCompositions;
+    std::string g_kitTrouble;   // what was skipped or lost around the empty ones
+
+    void NoteKitComposition(uint32_t va, uint64_t frame, bool empty, const kernel::BankBlock& block)
+    {
+        // After a pause it is a substitute or another match: that one's load comes after the
+        // title has given back the memory of the match before.
+        constexpr uint64_t kPause = 1800;
+        if (!g_kitCompositions.empty() && frame > g_kitCompositions.back().frame + kPause)
+        {
+            std::erase_if(g_kitCompositions, [](const KitComposition& k) { return !kernel::WhileLive(k.block, [] {}); });
+            if (g_kitCompositions.empty()) g_kitTrouble.clear();
+        }
+        for (KitComposition& k : g_kitCompositions)
+            if (k.va == va) { k = { va, frame, empty, block }; return; }
+        if (g_kitCompositions.size() < 96) g_kitCompositions.push_back({ va, frame, empty, block });
+    }
+
+    void LogKitCompositions()
+    {
+        if (g_kitCompositions.empty()) return;
+        uint32_t empty = 0, lost = 0, gone = 0;
+        std::string which;
+        for (const KitComposition& k : g_kitCompositions)
+        {
+            // Composed well, and nothing but zeros in the title's memory now?
+            bool zero = true;
+            const bool live = kernel::WhileLive(k.block, [&] {
+                const uint8_t* bytes = guest::Base() + k.va;
+                for (uint32_t at = 0; at < 256 * 256 * 4 && zero; at += 252) zero = !bytes[at];
+            });
+            if (!live) { gone++; continue; }
+            if (k.empty) empty++;
+            else if (zero) lost++;
+            else continue;
+            char item[48];
+            std::snprintf(item, sizeof item, " %08X@%llu", k.va, (unsigned long long)k.frame);
+            if (which.size() < 200) which += item;
+        }
+        LOGI("kits: %zu composed, %u came out empty, %u empty in memory since, %u freed;%s%s",
+             g_kitCompositions.size(), empty, lost, gone, which.empty() ? " all well" : which.c_str(),
+             g_kitTrouble.c_str());
+    }
+
     // Beside "mem: footprint": what the renderer's share of it is.
     void LogMemoryHeld()
     {
+        LogKitCompositions();
         uint64_t resolves = 0, count = 0, staging = 0, targets = 0;
         for (const auto& [key, target] : g.targets)
         {
@@ -433,6 +489,25 @@ namespace vk::renderer::detail
                     for (int c = 0; c < 3; c++) sum[c] += px[c];
                     n++;
                 }
+            static std::map<const char*, uint64_t> skippedBefore;
+            const bool empty = n && sum[0] + sum[1] + sum[2] < uint64_t(n) * 6;
+            if (empty)
+            {
+                std::string why;
+                for (const auto& [reason, count] : g.skipped)
+                    if (count > skippedBefore[reason])
+                    {
+                        char item[120];
+                        std::snprintf(item, sizeof item, " [%s x%llu]", reason, (unsigned long long)(count - skippedBefore[reason]));
+                        why += item;
+                    }
+                LOGW("kits: the composition for %08X came out empty, frame %llu; skipped since the one before:%s; app %s",
+                     p.destination, (unsigned long long)p.frame, why.empty() ? " nothing" : why.c_str(),
+                     android::Paused() ? "paused" : "in front");
+                if (g_kitTrouble.size() < 300) g_kitTrouble += why;
+            }
+            for (const auto& [reason, count] : g.skipped) skippedBefore[reason] = count;
+            NoteKitComposition(p.va, p.frame, empty, p.block);
             if (n)
                 LOGI("kitcompose %08X avg %02X %02X %02X frame %llu", p.destination, uint32_t(sum[0] / n),
                      uint32_t(sum[1] / n), uint32_t(sum[2] / n), (unsigned long long)p.frame);

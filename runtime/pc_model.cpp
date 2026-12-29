@@ -67,8 +67,9 @@ PcModel ConvertPcModel(uint8_t* data, size_t size)
     Model m{ data, size, std::vector<uint8_t>(data, data + size) };
     m.Swap(8, (size - 8) & ~size_t(3), 4);
     m.Swap(0xC, 4, 2);
-    // Which console it is for: 9 on the PC's, 0x20 on the Xbox 360's own.
-    static constexpr uint8_t kXbox360[4] = { 0, 0, 0, 0x20 };
+    // Which console it is for: 9 on the PC's; the Xbox 360's own have
+    // 20 00 00 00 (all 1,164 in the title's files that were looked at).
+    static constexpr uint8_t kXbox360[4] = { 0x20, 0, 0, 0 };
     std::memcpy(&m.out[0x10], kXbox360, sizeof kXbox360);
 
     const auto count = [&m](uint64_t list)
