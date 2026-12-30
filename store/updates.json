@@ -1,8 +1,8 @@
 {
-  "latest_build": 161,
+  "latest_build": 165,
   "version": "1.0.0",
-  "notes": "• แก้กดเล่นแล้วค้างที่หน้าแรกหลังอัพเดทแอพ\n• เพิ่มช่องทางสนับสนุนสำหรับผู้เล่นต่างประเทศ\n• ถ้ากดข้ามแมตช์ใน Master League แล้วโหลดค้าง รอสัก 1 นาที แล้วเปิดแอพใหม่ กดแจ้งบัคส่งมาได้เลย",
-  "url": "https://gofile.io/d/N0kePtOY",
+  "notes": "• แก้เกมเด้งตอนเริ่มบนเครื่องชิป A12 เช่น iPhone XS, XR และ iPad รุ่น 8\n• ลดการใช้แรม ช่วยลดอาการเด้งตอนโหลดแมตช์\n• แก้มาสเตอร์ลีก กดข้ามแมตช์แล้วโหลดค้าง\n• แก้ปุ่ม EDIT บน iPad ที่ทับกับปุ่ม RB",
+  "url": "https://gofile.io/d/XZNCZIUp",
   "stats_url": "https://pes18-stats.nanthawatcharoenpon-nc.workers.dev",
   "contact_url": "https://www.facebook.com/share/1QceqqpiMt/",
   "donate_qr_url": "https://github.com/jamesmith97/pes2018-ios/releases/download/Patch-thai/donate-qr.jpg",
