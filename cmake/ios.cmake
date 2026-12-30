@@ -58,13 +58,14 @@ target_link_libraries(pes17 PRIVATE
 # (.github/workflows/ios.yml); dlopen finds it through this.
 target_link_options(pes17 PRIVATE "-Wl,-rpath,@executable_path/Frameworks")
 
-# Every phone iOS 16 supports (A11 and later) has LSE atomics from A13 up; the
-# recompiled lwarx/stwcx. are std::atomic compare-exchanges, which are one
-# instruction with them. iOS 26 needs an A13 at least.
-option(PES17_IOS_A13 "Tune for the Apple A13 and later (LSE atomics)" ON)
-if(PES17_IOS_A13)
-    target_compile_options(ppc_recomp PRIVATE -mcpu=apple-a13)
-    target_compile_options(pes17 PRIVATE -mcpu=apple-a13)
+# The oldest chip that can hold the game and is in use is the A12 (iPhone XS/XR, iPad 8), and it
+# has LSE atomics: the recompiled lwarx/stwcx. are std::atomic compare-exchanges, one instruction
+# with them. Not apple-a13, as it was: that lets the compiler use the SHA-3 instructions (eor3,
+# bcax) for any vector xor, and an A12 stops on them (SIGILL) before the title's first frame.
+option(PES17_IOS_A12 "Tune for the Apple A12 and later (LSE atomics)" ON)
+if(PES17_IOS_A12)
+    target_compile_options(ppc_recomp PRIVATE -mcpu=apple-a12)
+    target_compile_options(pes17 PRIVATE -mcpu=apple-a12)
 endif()
 
 set(PES17_IOS_BUNDLE_ID "com.pes2018.recomp" CACHE STRING "The app's bundle identifier")

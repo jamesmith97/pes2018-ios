@@ -35,6 +35,8 @@ namespace kernel
     uint32_t AllocatePhysical(uint32_t size, uint32_t alignment = 4096);
     // False when `address` is not the start of a live allocation.
     bool     FreeGuest(uint32_t address);
+    // A decommit inside a live far heap block: its pages go back to the system and read zero.
+    void     DecommitGuest(uint32_t address, uint32_t size);
     bool     FreePhysical(uint32_t address);
     void     ReportMemory();
     // The heap block holding `address` (as the window it was named through).

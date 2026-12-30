@@ -169,7 +169,12 @@ PPC_FUNC(__imp__NtFreeVirtualMemory)
     auto* basePtr = GuestPtr<be32>(ctx.r3.u32);
     if (!basePtr) { ctx.r3.u64 = X_STATUS_INVALID_PARAMETER; return; }
     auto* sizePtr = GuestPtr<be32>(ctx.r4.u32);
-    if (!(ctx.r5.u32 & X_MEM_RELEASE)) { ctx.r3.u64 = X_STATUS_SUCCESS; return; }
+    if (!(ctx.r5.u32 & X_MEM_RELEASE))
+    {
+        if (sizePtr) kernel::DecommitGuest(*basePtr, *sizePtr);
+        ctx.r3.u64 = X_STATUS_SUCCESS;
+        return;
+    }
     const uint32_t at = *basePtr;
     uint32_t start = 0, size = 0;
     const bool known = kernel::FindAllocation(at, start, size) && start == at;

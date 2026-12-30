@@ -12,10 +12,40 @@
 #include <atomic>
 #include <algorithm>
 #include <cstring>
+#ifndef _WIN32
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
 namespace
 {
     std::filesystem::path g_gameRoot;
+
+    // Zeroes a range of the far heap by swapping its whole pages for new ones, which take no RAM
+    // until they are touched; a memset would bring all of it into the footprint. Only for the
+    // far heap: the bank is one memory seen through three windows, and write-watched.
+    // Returns the bytes given back to the system.
+    size_t RenewPages(uint32_t at, uint32_t size)
+    {
+        uint8_t* const from = guest::Base() + at;
+        uint8_t* const to = from + size;
+#ifndef _WIN32
+        static const uintptr_t page = uintptr_t(sysconf(_SC_PAGESIZE));
+        uint8_t* const first = reinterpret_cast<uint8_t*>((uintptr_t(from) + page - 1) & ~(page - 1));
+        uint8_t* const last = reinterpret_cast<uint8_t*>(uintptr_t(to) & ~(page - 1));
+        if (first < last &&
+            mmap(first, size_t(last - first), PROT_READ | PROT_WRITE,
+                 MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0) == first)
+        {
+            std::memset(from, 0, size_t(first - from));
+            std::memset(last, 0, size_t(to - last));
+            return size_t(last - first);
+        }
+#endif
+        std::memset(from, 0, size);
+        return 0;
+    }
+    constexpr uint32_t kWorthRenewing = 256u << 10;   // smaller ones are zeroed by hand
 
     // A range of guest address space. Freed blocks are kept, merged with
     // their neighbours and handed out again first-fit, and zeroed when they
@@ -30,8 +60,10 @@ namespace
         std::map<uint32_t, uint32_t> live, free;   // address -> size
         uint64_t allocations = 0, reused = 0, liveBytes = 0;
 
-        Heap(const char* heapName, uint32_t base, uint32_t limit)
-            : name(heapName), base(base), end(limit), top(base) {}
+        const bool renews;   // freed pages go back to the system (RenewPages)
+
+        Heap(const char* heapName, uint32_t base, uint32_t limit, bool renews = false)
+            : name(heapName), base(base), end(limit), top(base), renews(renews) {}
 
         // For the allocator's own profile line (see ReportAllocRate).
         std::atomic<uint64_t> scanNs{ 0 }, zeroNs{ 0 }, zeroBytes{ 0 }, waitNs{ 0 }, scanned{ 0 };
@@ -59,7 +91,8 @@ namespace
                 // Zeroed as the console's pages come. Slow when the pages are write-watched (each
                 // faults), so an allocation that takes long says so: a freeze was thread 11 here.
                 const auto zeroFrom = std::chrono::steady_clock::now();
-                std::memset(guest::Base() + at, 0, size);
+                if (renews && size >= kWorthRenewing) RenewPages(at, size);
+                else std::memset(guest::Base() + at, 0, size);
                 const auto zeroDone = std::chrono::steady_clock::now();
                 zeroNs += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(zeroDone - zeroFrom).count());
                 zeroBytes += size;
@@ -93,6 +126,11 @@ namespace
             uint32_t start = address, length = it->second;
             liveBytes -= length;
             live.erase(it);
+            // Kept, a freed block stayed in the app's footprint: an iPhone 11 was ended with
+            // 277 MB of them held, loading a match.
+            if (renews && length >= kWorthRenewing)
+                if (const size_t back = RenewPages(start, length); back >= (16u << 20))
+                    LOGI("memory: %zu MB of the %s heap at %08X given back", back >> 20, name, start);
             if (auto after = free.find(start + length); after != free.end())
             {
                 length += after->second;
@@ -192,7 +230,7 @@ namespace
     {
         return g_bankLow.Free(physicalWindowAddress) || g_bank.Free(physicalWindowAddress);
     }
-    Heap g_far{ "far", guest::kFarBase, guest::kFarEnd };
+    Heap g_far{ "far", guest::kFarBase, guest::kFarEnd, true };
 
     // How often FromPhysical resolved an address to the general heap that the
     // high water mark alone would have sent to the physical arena. Every one of
@@ -288,6 +326,13 @@ bool kernel::FreeGuest(uint32_t address)
 {
     if (address >= guest::kCachedBase && address < guest::kPhysicalBase) return BankFree(address + kWindowDelta);
     return g_far.Free(address);
+}
+void kernel::DecommitGuest(uint32_t address, uint32_t size)
+{
+    uint32_t at = 0, extent = 0;
+    if (address < guest::kFarBase || address >= guest::kFarEnd || size < kWorthRenewing ||
+        !g_far.Find(address, at, extent) || uint64_t(address) + size > uint64_t(at) + extent) return;
+    RenewPages(address, size);
 }
 bool kernel::FreePhysical(uint32_t address)
 {
