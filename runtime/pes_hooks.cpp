@@ -174,8 +174,62 @@ namespace
         return h;
     }
 
+    // The team the player runs in the mode, as the plan screen's task (82FC5D08) asks for it;
+    // 0 when no such mode is loaded.
+    uint32_t PlayersTeam(const PPCContext& ctx, uint8_t* base)
+    {
+        PPCContext call = ctx;
+        sub_831CB940(call, base);
+        const uint32_t data = call.r3.u32 ? U32At(call.r3.u32 + 48) : 0;
+        if (!data) return 0;
+        call = ctx;
+        call.r3.u64 = data + 0xC30000u + 14036u;
+        sub_831DDF58(call, base);
+        const uint32_t index = call.r3.u32 & 0xFFFF;
+        if (index == 0xFFFF) return 0;
+        call = ctx;
+        call.r3.u64 = data; call.r4.u64 = index;
+        sub_831D2210(call, base);
+        return call.r3.u32 ? U32At(call.r3.u32 + 12) : 0;
+    }
+
+    // What the team is at the steps a save is written or read at, and when the player goes
+    // back to the top menu: a plan that is gone the next time was either never written, or
+    // written and not read back (player BB, 2026-12-30: "gone after saving and coming back").
+    void NoteTeamAtSaves(const PPCContext& ctx, uint8_t* base, const std::string& next)
+    {
+        static std::atomic<bool> loaded{ false };
+        static std::atomic<int> logged{ 0 };
+        const bool after = loaded.exchange(next == "Common/CmnPostLoadModeCheck");
+        if (!after && next != "Common/AutoSave/ProcIdleFlow" && next != "Common/CmnSaveIdle" &&
+            next != "Common/CmnPostLoadModeCheck" && next != "TopMenu/TopMenu") return;
+        if (logged >= 200) return;
+        TeamKept now;
+        // Going to the top menu the mode's data may be on its way out: what was seen last.
+        if (next == "TopMenu/TopMenu")
+        {
+            std::lock_guard<std::mutex> lock(g_teamLock);
+            if (!g_teamWatched) return;
+            now = g_team;
+        }
+        else
+        {
+            const uint32_t team = PlayersTeam(ctx, base);
+            if (!team || !ReadTeam(ctx, base, team, now)) return;
+        }
+        logged++;
+        LOGW("team: %08X at '%s': plan %08X, %zu players%s", now.team, next.c_str(), PlanMark(now.plan), now.squad.size(),
+             after || next == "Common/CmnPostLoadModeCheck" ? " (a save was loaded)" : "");
+        if (!after) return;
+        std::lock_guard<std::mutex> lock(g_teamLock);
+        now.step = next;
+        g_team = std::move(now);
+        g_teamWatched = true;
+    }
+
     void WatchTeam(const PPCContext& ctx, uint8_t* base, const std::string& next)
     {
+        NoteTeamAtSaves(ctx, base, next);
         if (!g_teamWatched.load(std::memory_order_relaxed)) return;
         std::lock_guard<std::mutex> lock(g_teamLock);
         TeamKept now;
