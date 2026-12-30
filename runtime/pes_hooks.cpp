@@ -12,6 +12,7 @@
 #include "guest_memory.h"
 #include "run.h"
 #include <ppc_config.h>
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <cstdio>
@@ -21,6 +22,7 @@
 #include <set>
 #include <unordered_map>
 #include <string>
+#include <vector>
 #include "gpu/gpu.h"
 #include <atomic>
 #include <chrono>
@@ -115,6 +117,133 @@ namespace pes
     }
 }
 
+// ---- Master League: does the squad and the game plan stay as the player left them? --------
+// Players report that a plan is back to what it was after leaving the screen, and that a
+// youth player who was signed and paid for never comes (reports 67 and 69; 62 and 63 for a
+// bought one). Nothing in a log showed it. So what the title keeps for the team is looked at
+// when its game plan screen closes and at every step after that, and a change is logged with
+// the step it came in. It only reads.
+namespace
+{
+    uint32_t U32At(uint32_t address) { return *GuestPtr<be32>(address); }
+
+    struct TeamKept
+    {
+        uint32_t team = 0, data = 0;
+        std::vector<uint8_t> plan;      // the three plans and the line-up
+        std::vector<uint32_t> squad;    // player ids
+        std::string step;               // the last one that ran
+    };
+    std::mutex g_teamLock;
+    TeamKept g_team;
+    std::atomic<bool> g_teamWatched{ false };
+    std::atomic<int> g_teamLogged{ 0 };
+
+    // The title's own record of the team; false when there is none.
+    bool ReadTeam(const PPCContext& ctx, uint8_t* base, uint32_t team, TeamKept& out)
+    {
+        PPCContext call = ctx;
+        sub_831CB940(call, base);                       // the title's databases
+        if (!call.r3.u32) return false;
+        const uint32_t data = U32At(call.r3.u32 + 48);
+        if (!data) return false;
+        call = ctx;
+        call.r3.u64 = data; call.r4.u64 = team;
+        sub_831D1BD0(call, base);                       // the team, as the plan screen finds it
+        const uint32_t record = call.r3.u32;
+        if (!record) return false;
+        call = ctx;
+        call.r3.u64 = data; call.r4.u64 = *GuestPtr<be64>(record + 504);
+        sub_831D1C58(call, base);                       // its plan
+        const uint32_t plan = call.r3.u32;
+        if (!plan) return false;
+        out.team = team;
+        out.data = data;
+        const uint8_t* bytes = GuestPtr<uint8_t>(plan);
+        out.plan.assign(bytes + 104, bytes + 631);
+        const uint32_t count = std::min<uint32_t>(*GuestPtr<be16>(record + 808) & 0x7F, 32);
+        out.squad.clear();
+        for (uint32_t i = 0; i < count; i++) out.squad.push_back(uint32_t(*GuestPtr<be64>(record + 248 + i * 8)));
+        return true;
+    }
+
+    uint32_t PlanMark(const std::vector<uint8_t>& plan)
+    {
+        uint32_t h = 2166136261u;
+        for (const uint8_t b : plan) h = (h ^ b) * 16777619u;
+        return h;
+    }
+
+    void WatchTeam(const PPCContext& ctx, uint8_t* base, const std::string& next)
+    {
+        if (!g_teamWatched.load(std::memory_order_relaxed)) return;
+        std::lock_guard<std::mutex> lock(g_teamLock);
+        TeamKept now;
+        // Out of the mode: the databases are another save's from here on.
+        const bool in = next.rfind("Common/", 0) == 0 || next.rfind("ML/", 0) == 0;
+        if (!in || !ReadTeam(ctx, base, g_team.team, now) || now.data != g_team.data)
+        {
+            g_teamWatched = false;
+            return;
+        }
+        if (g_teamLogged < 300)
+        {
+            if (now.plan != g_team.plan)
+            {
+                size_t differ = 0;
+                for (size_t i = 0; i < now.plan.size(); i++) differ += now.plan[i] != g_team.plan[i];
+                g_teamLogged++;
+                LOGW("team: the game plan of %08X changed during '%s' (before '%s'): %08X -> %08X, %zu bytes",
+                     now.team, g_team.step.c_str(), next.c_str(), PlanMark(g_team.plan), PlanMark(now.plan), differ);
+            }
+            if (now.squad != g_team.squad)
+            {
+                std::string come, gone;
+                for (const uint32_t id : now.squad)
+                    if (std::find(g_team.squad.begin(), g_team.squad.end(), id) == g_team.squad.end()) come += " " + std::to_string(id);
+                for (const uint32_t id : g_team.squad)
+                    if (std::find(now.squad.begin(), now.squad.end(), id) == now.squad.end()) gone += " " + std::to_string(id);
+                g_teamLogged++;
+                LOGW("team: the squad of %08X changed during '%s' (before '%s'): %zu -> %zu players; came:%s; left:%s",
+                     now.team, g_team.step.c_str(), next.c_str(), g_team.squad.size(), now.squad.size(),
+                     come.empty() ? " nobody" : come.c_str(), gone.empty() ? " nobody" : gone.c_str());
+            }
+        }
+        now.step = next;
+        g_team = std::move(now);
+    }
+}
+
+// The game plan screen closes (r3 the plans, r4 the side): what was set goes into the team's
+// record, unless the screen is in one of two states that keep nothing.
+GUEST_HOOK(83ABA5A8)
+{
+    const uint32_t plans = ctx.r3.u32, side = ctx.r4.u32;
+    const uint32_t state = U32At(plans + 4), team = side < 2 ? U32At(plans + (side + 886) * 4) : 0;
+    const std::string step = pes::CurrentProcedure();
+    // Only the mode's own team: the main menu's plan, side 0.
+    const bool mine = side == 0 && step == "Common/CmnModeMainMenuGamePlanRelease";
+    TeamKept before, after;
+    const bool had = mine && ReadTeam(ctx, base, team, before);
+    GUEST_ORIG(83ABA5A8)(ctx, base);
+    if (!mine) return;
+    const bool has = had && ReadTeam(ctx, base, team, after);
+    if (g_teamLogged < 300)
+    {
+        g_teamLogged++;
+        if (has)
+            LOGW("team: the plan screen closed (state %u) for %08X: plan %08X -> %08X, %zu players",
+                 state, team, PlanMark(before.plan), PlanMark(after.plan), after.squad.size());
+        else
+            LOGW("team: the plan screen closed (state %u) for %08X: the title has no record to keep it in", state, team);
+    }
+    if (!has) return;
+    std::lock_guard<std::mutex> lock(g_teamLock);
+    after.step = step;
+    g_team = std::move(after);
+    g_teamWatched = true;
+}
+
 GUEST_HOOK(82F9CCE8)
 {
     static std::atomic<int> once{ 0 }, logged{ 0 };
@@ -125,6 +254,7 @@ GUEST_HOOK(82F9CCE8)
     }
     if (logged++ < 400)
         LOGW("procedure: %s (from %08X on '%s')", name.c_str(), uint32_t(ctx.lr), crash::CurrentThreadName());
+    WatchTeam(ctx, base, name);
     if (name == "Intro/ProcInstall" && once++ == 0)
     {
         const char text[] = "FirstFlow/ProcSystemDataSave";
