@@ -355,6 +355,20 @@ static const NSUInteger kNote = 2000;   // the worker keeps this many characters
     UIImage* image = info[UIImagePickerControllerOriginalImage];
     [picker dismissViewControllerAnimated:YES completion:nil];
     if (!image || _pictures.count >= kPictures) return;
+    // Kept small from here on: the form may be over a running game, and a photo from the
+    // camera takes some 50 MB once it is drawn. 1280 is what is sent.
+    const CGFloat longest = MAX(image.size.width, image.size.height) * image.scale;
+    if (longest > 1280) {
+        const CGFloat by = 1280 / longest * image.scale;
+        const CGSize size = CGSizeMake(MAX(1, round(image.size.width * by)), MAX(1, round(image.size.height * by)));
+        UIGraphicsImageRendererFormat* format = [UIGraphicsImageRendererFormat preferredFormat];
+        format.scale = 1;
+        format.opaque = YES;
+        @autoreleasepool {
+            image = [[[UIGraphicsImageRenderer alloc] initWithSize:size format:format]
+                imageWithActions:^(UIGraphicsImageRendererContext*) { [image drawInRect:CGRectMake(0, 0, size.width, size.height)]; }];
+        }
+    }
     [_pictures addObject:image];
     [self refresh];
 }

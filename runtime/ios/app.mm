@@ -1393,6 +1393,7 @@ static CGFloat PESHudDesignHeight() {
 @property(nonatomic, copy) void (^onHudToggle)(void);
 @property(nonatomic, copy) void (^onControlOpacity)(CGFloat a);
 @property(nonatomic, copy) void (^onHudOpacity)(CGFloat a);
+@property(nonatomic, copy) void (^onBugReport)(void);
 @end
 
 @implementation PESQuickBall {
@@ -1489,7 +1490,7 @@ static CGFloat PESHudDesignHeight() {
     if (!parent) return;
     NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
 
-    const CGFloat W = 250, H = 302, pad = 14;
+    const CGFloat W = 250, H = 342, pad = 14;
     UIView* p = [[UIView alloc] initWithFrame:CGRectMake(0, 0, W, H)];
     p.backgroundColor = [PESThemeBG() colorWithAlphaComponent:0.96];
     p.layer.cornerRadius = 16;
@@ -1573,6 +1574,17 @@ static CGFloat PESHudDesignHeight() {
     UISlider* s3 = [self sliderValue:std::clamp<CGFloat>(hudA, 0.2, 1.0) action:@selector(hudOpacityChanged:)];
     s3.frame = CGRectMake(pad, 266, W - pad * 2, 24);
     [p addSubview:s3];
+
+    // The launcher's bug form, without leaving the game: this run's log goes with it.
+    UIButton* bug = [UIButton buttonWithType:UIButtonTypeSystem];
+    [bug setTitle:PESTr(@"🐞  แจ้งบัค") forState:UIControlStateNormal];
+    [bug setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    bug.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightBold];
+    bug.backgroundColor = [UIColor colorWithWhite:1 alpha:0.12];
+    bug.layer.cornerRadius = 10;
+    bug.frame = CGRectMake(pad, 298, W - pad * 2, 34);
+    [bug addTarget:self action:@selector(bugTapped) forControlEvents:UIControlEventTouchUpInside];
+    [p addSubview:bug];
 
     [self placePanel:p];
 }
@@ -1739,6 +1751,7 @@ static CGFloat PESHudDesignHeight() {
     _pictureHint.text = why;
 }
 
+- (void)bugTapped { [self hidePanel]; if (self.onBugReport) self.onBugReport(); }
 - (void)backToMenu { [self hidePanel]; [self showPanel]; }
 
 - (void)keepPicture:(id)value forKey:(NSString*)key {
@@ -2757,6 +2770,8 @@ static NSString* PESOnlineAccount()
     // The floating quick-control ball: HUD on/off and the two opacities, always
     // reachable during a match without opening the settings page.
     _ball = [[PESQuickBall alloc] initWithFrame:CGRectMake(0, 0, 58, 58)];
+    __weak __typeof__(self) bugHost = self;
+    _ball.onBugReport = ^{ [bugHost openGameBugReport]; };
     _ball.hidden = YES;
     _ball.onControlOpacity = ^(CGFloat a) {
         PESViewController* s = weakSelf; if (s) [s->_touch setControlOpacity:a];
@@ -6303,6 +6318,15 @@ static NSString* PESSizeText(unsigned long long n)
     PESChatViewController* chat = [[PESChatViewController alloc] initWithServer:server device:PESKeyDeviceId()];
     chat.overGame = YES;
     [self presentViewController:chat animated:YES completion:nil];
+}
+
+// The bug form over the game, on the game's own pause menu like the chat.
+- (void)openGameBugReport
+{
+    if (self.presentedViewController) return;
+    if ([NSUserDefaults.standardUserDefaults boolForKey:@"pause_on_leave"] && ios::possession::Mine(true) >= 0)
+        [PESTouchControls tapStart];
+    [self showBugReport];
 }
 
 - (void)openChat
