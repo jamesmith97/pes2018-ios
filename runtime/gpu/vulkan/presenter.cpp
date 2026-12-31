@@ -181,6 +181,8 @@ namespace
         double periodNs = 0;
         int64_t lastShownNs = -1;
         uint64_t lastShownId = 0;
+        int64_t measureFrom = -1;            // MeasurePeriod's window: where it began, and the blanks in it
+        long measureBlanks = 0;
         bool exactRate = false;              // the display mode gave its rate exactly
         double buffered = 1.0;               // frames queued behind the one on screen
         uint64_t shownOnTime = 0, stretched = 0;
@@ -659,6 +661,32 @@ namespace
                    std::chrono::steady_clock::now().time_since_epoch()).count();
     }
 
+    // The display's period, measured over ten seconds at a time (under waitLock): one gap
+    // says little, as a completion comes a few milliseconds early or late. It used to be an
+    // average of the gaps between 0.9 and 1.02 of the average itself, and that let more short
+    // ones in than long ones: it walked down without an end, and the guest's blank with it, to
+    // 13.2 ms (76 Hz) on an iPad mini 7 and 10 ms on an iPhone 13 Pro (reports 70, 71, 74 and
+    // 77). The title then counted blanks that no display had, and its frames came unevenly.
+    // A display that says 60 is 60 to within a fraction of a percent, so a result further off
+    // is a bad measurement.
+    void MeasurePeriod(double gap, int64_t at)
+    {
+        if (g.nominalNs <= 0) return;
+        const long blanks = std::lround(gap / g.nominalNs);
+        if (blanks > 30 || g.measureFrom < 0)   // a pause, or the first one
+        {
+            g.measureFrom = at;
+            g.measureBlanks = 0;
+            return;
+        }
+        g.measureBlanks += blanks;
+        if (g.measureBlanks < 600) return;
+        const double measured = double(at - g.measureFrom) / double(g.measureBlanks);
+        if (std::fabs(measured / g.nominalNs - 1.0) < 0.003) g.periodNs += (measured - g.periodNs) / 4.0;
+        g.measureFrom = at;
+        g.measureBlanks = 0;
+    }
+
     // Frame `id` reached the screen at `at` (under waitLock). A frame held on
     // screen longer than a blank is a stutter; the guest's blank is set to the
     // display's, a touch longer while more than one frame waits behind the
@@ -685,12 +713,11 @@ namespace
             const double gap = double(at - g.lastShownNs);
             const uint64_t frames = id - g.lastShownId;
             const long blanks = std::lround(gap / g.periodNs);
-            // Only a gap no longer than the period can be trusted to measure it.
-            if (!g.exactRate && frames == 1 && gap <= g.periodNs * 1.02 && gap > g.periodNs * 0.9)
-                g.periodNs += (gap - g.periodNs) / 256.0;
+            if (!g.exactRate) MeasurePeriod(gap, at);
             if (blanks > long(frames))
                 stutters::Displayed(id, uint32_t(blanks - long(frames)), gap / 1e6);
         }
+        else g.measureFrom = -1;
         g.lastShownNs = at;
         g.lastShownId = id;
         g.buffered += (behind - g.buffered) / 16.0;

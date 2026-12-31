@@ -238,7 +238,8 @@ namespace
                 // title pacing itself to every second blank (30 fps by design).
                 static uint64_t lastFrames = 0;
                 const uint64_t frames = g.frames.load();
-                LOGI("pacing: %llu swaps in the last 600 blanks", (unsigned long long)(frames - lastFrames));
+                LOGI("pacing: %llu swaps in the last 600 blanks, of %.2f ms", (unsigned long long)(frames - lastFrames),
+                     std::chrono::duration<double, std::milli>(blank).count());
                 lastFrames = frames;
             }
             *GuestPtr<be32>(kDisplayStatus) = kDisplayStatusVBlank;
