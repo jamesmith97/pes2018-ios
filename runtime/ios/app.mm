@@ -7436,6 +7436,9 @@ handleEventsForBackgroundURLSession:(NSString *)identifier
 
 - (void)applicationWillResignActive:(UIApplication*)application
 {
+    // Closing the app from the app switcher can end it here, before it is ever in the
+    // background; the next launch then called that a crash (report 78).
+    PESReportsGameRunning(false);
     // Pause on leave (Settings): START first, so a notification or Control
     // Centre does not cost a goal, then hold the frames once the game has
     // had a few to see it. Only while the ball is in play (the possession
