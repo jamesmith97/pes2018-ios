@@ -10,8 +10,37 @@
 namespace
 {
     NSString* g_logs = nil;
-    const NSUInteger kTail = 400 * 1024;
+    const NSUInteger kTail = 380 * 1024;
     const NSUInteger kHead = 8 * 1024;
+    const NSUInteger kSteps = 80 * 1024;   // with the other two, within the 512 KB the worker keeps
+
+    // The lines that tell what the player did, out of a stretch of log too long to send whole.
+    // A few minutes of thread lists fill the tail, and report 81 (a Master League plan that did
+    // not stay) came without one line about Master League.
+    NSData* Steps(NSData* log, NSRange part)
+    {
+        static const char* const kWords[] = { "procedure: ", "team: ", "content: mounted", "content: there is no",
+                                              "content: refused", "data.tmp to ", "kits: the composition",
+                                              "stuck: ", "ios: resumed", "ios: match summary" };
+        NSMutableData* out = [NSMutableData data];
+        const char* at = (const char*)log.bytes + part.location;
+        const char* const end = at + part.length;
+        while (at < end) {
+            const char* nl = (const char*)memchr(at, '\n', size_t(end - at));
+            const char* const next = nl ? nl + 1 : end;
+            for (const char* word : kWords)
+                if (memmem(at, size_t(next - at), word, strlen(word))) {
+                    [out appendBytes:at length:NSUInteger(next - at)];
+                    break;
+                }
+            at = next;
+        }
+        if (out.length <= kSteps) return out;
+        NSData* newest = [out subdataWithRange:NSMakeRange(out.length - kSteps, kSteps)];
+        const char* nl = (const char*)memchr(newest.bytes, '\n', newest.length);
+        const NSUInteger skip = nl ? NSUInteger(nl + 1 - (const char*)newest.bytes) : 0;
+        return [newest subdataWithRange:NSMakeRange(skip, newest.length - skip)];
+    }
 
     NSString* Model()
     {
@@ -40,6 +69,9 @@ namespace
                 NSRange end = [data rangeOfData:newline options:NSDataSearchBackwards range:head];
                 if (end.location != NSNotFound) {
                     [cut appendData:[data subdataWithRange:NSMakeRange(head.location, end.location + 1 - head.location)]];
+                    [cut appendData:[@"... what the player did in between:\n" dataUsingEncoding:NSUTF8StringEncoding]];
+                    const NSUInteger done = end.location + 1;
+                    [cut appendData:Steps(data, NSMakeRange(done, from - done))];
                     [cut appendData:[@"...\n" dataUsingEncoding:NSUTF8StringEncoding]];
                 }
             }

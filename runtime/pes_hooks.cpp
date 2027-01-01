@@ -137,6 +137,7 @@ namespace
     std::mutex g_teamLock;
     TeamKept g_team;
     std::atomic<bool> g_teamWatched{ false };
+    std::atomic<bool> g_planChanged{ false };   // since the app last asked (pes::TakePlanChanged)
     std::atomic<int> g_teamLogged{ 0 };
 
     // The title's own record of the team; false when there is none.
@@ -268,6 +269,11 @@ namespace
     }
 }
 
+// True once after a game plan was changed in a mode with a save of its own. The title writes
+// that save when a day begins or when the player asks, not here, so a player who leaves the
+// mode now comes back to the old plan (report 67): the app reminds them (app.mm).
+namespace pes { bool TakePlanChanged() { return g_planChanged.exchange(false); } }
+
 // The game plan screen closes (r3 the plans, r4 the side): what was set goes into the team's
 // record, unless the screen is in one of two states that keep nothing.
 GUEST_HOOK(83ABA5A8)
@@ -292,6 +298,7 @@ GUEST_HOOK(83ABA5A8)
             LOGW("team: the plan screen closed (state %u) for %08X: the title has no record to keep it in", state, team);
     }
     if (!has) return;
+    if (before.plan != after.plan) g_planChanged = true;
     std::lock_guard<std::mutex> lock(g_teamLock);
     after.step = step;
     g_team = std::move(after);

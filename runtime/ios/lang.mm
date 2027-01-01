@@ -259,6 +259,7 @@ NSString* PESTr(NSString* thai)
         @"อัตราส่วนเต็มจอ": @"Full-screen aspect ratio",
         @"เปิด": @"On",
         @"ข้าม ⏭": @"Skip ⏭",
+        @"💾 เปลี่ยนแผนแล้ว เซฟก่อนออกจากโหมด ไม่งั้นแผนจะกลับเป็นแบบเดิม": @"💾 Game plan changed. Save before you leave this mode, or the old plan comes back",
         @"🎨 ภาพ ›": @"🎨 Picture ›",
         @"‹ เมนูด่วน": @"‹ Quick menu",
         @"ครึ่งเดียว": @"Half",

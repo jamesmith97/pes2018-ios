@@ -73,7 +73,8 @@
 #include <thread>
 
 namespace android::detail { std::string LogTail(); }
-namespace pes { std::string CurrentProcedure(); bool ReplaySkippable(); void SkipReplay(); }
+namespace pes { std::string CurrentProcedure(); bool ReplaySkippable(); void SkipReplay();
+                bool TakePlanChanged(); }
 
 // ---- what jni.cpp holds on Android ------------------------------------------
 namespace
@@ -2131,6 +2132,8 @@ static NSString* PESOnlineAccount()
     UIButton* _chatButton;     // floating 💬: the players' chat room (chat.mm); the player can drag it
     bool _chatDragging;
     UILabel* _chatBadge;       // red count of unread chat messages on the 💬
+    UILabel* _saveReminder;    // over the game for a few seconds, after the game plan was changed
+    int _saveReminders;
     UILabel* _chatToast;       // the newest unread message, shown for a few seconds
     UILabel* _chatBanner;      // the same over the game during a match
     UIButton* _gameChatButton; // 💬 over the running game, on/off in the ⚽ quick menu ("chat_in_match")
@@ -6304,6 +6307,32 @@ static NSString* PESSizeText(unsigned long long n)
     _gameChatBadge.hidden = NO;
 }
 
+// "Save before you leave": the title keeps a changed game plan only when it saves, and it does
+// that by itself only when a day begins.
+- (void)showSaveReminder
+{
+    if (!_saveReminder) {
+        _saveReminder = [UILabel new];
+        _saveReminder.backgroundColor = [UIColor colorWithRed:0.07 green:0.09 blue:0.08 alpha:0.9];
+        _saveReminder.textColor = UIColor.whiteColor;
+        _saveReminder.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+        _saveReminder.textAlignment = NSTextAlignmentCenter;
+        _saveReminder.adjustsFontSizeToFitWidth = YES;
+        _saveReminder.layer.cornerRadius = 12;
+        _saveReminder.clipsToBounds = YES;
+        _saveReminder.userInteractionEnabled = NO;
+        [_game addSubview:_saveReminder];
+    }
+    _saveReminder.text = PESTr(@"💾 เปลี่ยนแผนแล้ว เซฟก่อนออกจากโหมด ไม่งั้นแผนจะกลับเป็นแบบเดิม");
+    const CGFloat w = MIN([_saveReminder sizeThatFits:CGSizeMake(900, 34)].width + 32, _game.bounds.size.width - 40);
+    _saveReminder.frame = CGRectMake((_game.bounds.size.width - w) / 2.0, 14, w, 34);
+    _saveReminder.alpha = 0;
+    [_game bringSubviewToFront:_saveReminder];
+    [UIView animateWithDuration:0.25 animations:^{ self->_saveReminder.alpha = 1; }];
+    [UIView animateWithDuration:0.4 delay:6.0 options:UIViewAnimationOptionBeginFromCurrentState
+                     animations:^{ self->_saveReminder.alpha = 0; } completion:nil];
+}
+
 // The chat beside the picture. With the ball in play the game is put on its own
 // pause menu first, as when the player leaves the app (see
 // applicationWillResignActive for why only then).
@@ -7054,6 +7083,10 @@ static NSString* PESSizeText(unsigned long long n)
         // dragging the ball stutter.
         if (showBall && !_ballShown) [_game bringSubviewToFront:_ball];
         _ballShown = showBall;
+    }
+    if (g_started.load() && pes::TakePlanChanged() && _saveReminders < 3) {
+        ++_saveReminders;
+        [self showSaveReminder];
     }
     if (_skipReplay) {
         const BOOL show = g_started.load() && _statusGone && pes::ReplaySkippable();
