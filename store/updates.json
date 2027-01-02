@@ -1,8 +1,8 @@
 {
-  "latest_build": 169,
+  "latest_build": 170,
   "version": "1.0.0",
-  "notes": "• เตือนให้เซฟหลังเปลี่ยนแผนในมาสเตอร์ลีก แผนจะได้ไม่กลับเป็นแบบเดิม",
-  "url": "https://gofile.io/d/A5QfGIiq",
+  "notes": "• แก้แผนการเล่นในมาสเตอร์ลีกรีเซ็ตเองหลังโหลดเซฟ\n• ใครที่แผนหายไปแล้ว ให้ตั้งแผนใหม่แล้วเซฟอีกครั้ง",
+  "url": "https://gofile.io/d/sqLJMLv1",
   "stats_url": "https://pes18-stats.nanthawatcharoenpon-nc.workers.dev",
   "contact_url": "https://www.facebook.com/share/1QceqqpiMt/",
   "donate_qr_url": "https://github.com/jamesmith97/pes2018-ios/releases/download/Patch-thai/donate-qr.jpg",
