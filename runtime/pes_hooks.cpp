@@ -269,6 +269,84 @@ namespace
     }
 }
 
+// ---- Master League: plans past the 601st are lost when a career is loaded ------------------
+// A career keeps up to 850 game plans, each found by its number. The save writes as many as the
+// title counted, but loading (83131298) brings back the first 601 only, and the count (831CD7D0)
+// looks at the first 603. The club the player runs gets its plan last, after every other team's,
+// so when the data has more teams than the title shipped with its number is past the end:
+// the plan is kept until the save is loaded, and after that the title finds no record, shows the
+// standard plan and silently drops every change (player BB, reports 86 and 87).
+namespace
+{
+    constexpr uint32_t kPlanRows = 850, kPlanSize = 632, kTeamRows = 603, kTeamSize = 1312;
+    constexpr uint32_t kTeams = 0x481BE0, kPlans = 0x56B070, kPlanCount = 0x5EECA4;   // in the career's data
+    constexpr uint32_t kSavedPlans = 0xC0870;                                       // in the unpacked save
+
+    uint64_t PlanIdAt(uint32_t row) { return *GuestPtr<be64>(row + 44); }   // number (16 bits), 16 unused, whose it is (32)
+    bool PlanIs(uint32_t row, uint32_t number, uint32_t whose)
+    {
+        const uint64_t id = PlanIdAt(row);
+        return uint32_t(id >> 48) == number && uint32_t(id) == whose;
+    }
+
+    // The number of plans in use, by the last one: a count by 603 leaves the rest out of the save.
+    void CountPlans(uint32_t data)
+    {
+        uint32_t last = U32At(data + kPlanCount);
+        for (uint32_t i = last; i < kPlanRows; i++)
+        {
+            const uint64_t id = PlanIdAt(data + kPlans + i * kPlanSize);
+            if (uint32_t(id >> 48) == i && uint32_t(id) != 0xFFFFFFFFu) last = i + 1;
+        }
+        *GuestPtr<be32>(data + kPlanCount) = last;
+    }
+}
+
+GUEST_HOOK(831CD7D0)
+{
+    const uint32_t data = ctx.r3.u32;
+    GUEST_ORIG(831CD7D0)(ctx, base);
+    if (data) CountPlans(data);
+}
+
+GUEST_HOOK(83131298)
+{
+    const uint32_t save = ctx.r3.u32;
+    PPCContext call = ctx;
+    GUEST_ORIG(83131298)(ctx, base);
+    sub_831CB940(call, base);
+    const uint32_t data = call.r3.u32 ? U32At(call.r3.u32 + 48) : 0;
+    if (!save || !data) return;
+    uint32_t back = 0, made = 0, highest = 0;
+    for (uint32_t t = 0; t < kTeamRows; t++)
+    {
+        const uint32_t team = data + kTeams + t * kTeamSize;
+        if (U32At(team) >> 18 != t) continue;                   // not in use
+        const uint64_t id = *GuestPtr<be64>(team + 504);
+        const uint32_t number = uint32_t(id >> 48), whose = uint32_t(id);
+        if (number >= kPlanRows || whose == 0xFFFFFFFFu) continue;
+        highest = std::max(highest, number);
+        const uint32_t row = data + kPlans + number * kPlanSize;
+        if (PlanIs(row, number, whose) || uint32_t(PlanIdAt(row)) != 0xFFFFFFFFu) continue;
+        const uint32_t saved = save + kSavedPlans + number * kPlanSize;
+        if (PlanIs(saved, number, whose))
+        {
+            std::memcpy(GuestPtr<uint8_t>(row), GuestPtr<uint8_t>(saved), kPlanSize);
+            back++;
+        }
+        else
+        {
+            // A save written after such a load: its plan is gone, but a new one can be kept again.
+            *GuestPtr<be16>(row + 44) = uint16_t(number);
+            *GuestPtr<be32>(row + 48) = whose;
+            made++;
+        }
+        LOGW("team: plan %u of %08X was not loaded: %s", number, U32At(team), PlanIs(saved, number, whose) ? "taken from the save" : "not in the save, made anew");
+    }
+    CountPlans(data);
+    LOGW("team: career loaded: %u plans, the highest in use %u, %u brought back, %u made anew", U32At(data + kPlanCount), highest, back, made);
+}
+
 // True once after a game plan was changed in a mode with a save of its own. The title writes
 // that save when a day begins or when the player asks, not here, so a player who leaves the
 // mode now comes back to the old plan (report 67): the app reminds them (app.mm).

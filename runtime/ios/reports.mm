@@ -25,11 +25,13 @@ namespace
         NSMutableData* out = [NSMutableData data];
         const char* at = (const char*)log.bytes + part.location;
         const char* const end = at + part.length;
+        int threads = 0;    // a dozen thread lines show what hangs; a long run writes thousands
         while (at < end) {
             const char* nl = (const char*)memchr(at, '\n', size_t(end - at));
             const char* const next = nl ? nl + 1 : end;
             for (const char* word : kWords)
                 if (memmem(at, size_t(next - at), word, strlen(word))) {
+                    if (!strcmp(word, "stuck: ") && ++threads > 12) break;
                     [out appendBytes:at length:NSUInteger(next - at)];
                     break;
                 }
